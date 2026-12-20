@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import ForgeReconciler, {
-  BarChart, Badge, Box, Button, DynamicTable, EmptyState, Heading, Inline, Label, Link, Lozenge, Modal, ModalBody,
+  BarChart, Badge, Box, Button, DynamicTable, EmptyState, Heading, Inline, Link, Lozenge, Modal, ModalBody,
   ModalFooter, ModalHeader, ModalTitle, ModalTransition, SectionMessage, Select, Spinner, Stack, StackBarChart,
   Tab, TabList, TabPanel, Tabs, Text, Textfield, xcss,
 } from '@forge/react';
@@ -195,6 +195,18 @@ const LeadersPanel = ({ data, teamNames, onCheck }) => {
   );
 };
 
+// Shows a render error inside the app instead of a blank page.
+class ErrorBoundary extends React.Component {
+  constructor(props) { super(props); this.state = { error: null }; }
+  static getDerivedStateFromError(error) { return { error }; }
+  render() {
+    if (this.state.error) {
+      return <SectionMessage appearance="error" title="Something went wrong"><Text>{String(this.state.error?.message || this.state.error)}</Text></SectionMessage>;
+    }
+    return this.props.children;
+  }
+}
+
 const WINDOW_HINT = { 30: 'fastest', 60: 'fast', 90: 'recommended', 180: 'slower on busy sites', 365: 'slowest; may hit the 5,000-issue cap' };
 const PAGES_HINT = { 250: 'fastest', 500: 'recommended', 1000: 'slower', 2000: 'slower', 5000: 'slowest' };
 
@@ -206,7 +218,8 @@ const SettingsModal = ({ onClose, onSaved }) => {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    invoke('getSettings').then(({ settings, options: o }) => { setForm(settings); setOptions(o); });
+    // Set both together: UI Kit may render between two separate state updates.
+    invoke('getSettings').then(({ settings, options: o }) => { setOptions(o); setForm(settings); });
   }, []);
 
   const save = async () => {
@@ -232,33 +245,35 @@ const SettingsModal = ({ onClose, onSaved }) => {
     <Modal onClose={onClose}>
       <ModalHeader><ModalTitle>Scan settings</ModalTitle></ModalHeader>
       <ModalBody>
-        {!form ? <Spinner /> : (
+        <ErrorBoundary>
+        {!form || !options ? <Spinner /> : (
           <Stack space="space.200">
             <Text>These settings apply to everyone and take effect from the next scan.</Text>
             <Stack space="space.050">
-              <Label labelFor="windowDays">Scan issues updated in the last</Label>
-              <Select inputId="windowDays" options={opt('windowDays', WINDOW_HINT, 'days')}
+              <Text>Scan issues updated in the last</Text>
+              <Select options={opt('windowDays', WINDOW_HINT, 'days')}
                 value={opt('windowDays', WINDOW_HINT, 'days').find((o) => o.value === form.windowDays)}
                 onChange={(o) => setForm({ ...form, windowDays: o.value })} />
             </Stack>
             <Stack space="space.050">
-              <Label labelFor="maxPages">Confluence pages to check for documentation</Label>
-              <Select inputId="maxPages" options={opt('maxPages', PAGES_HINT, 'pages')}
+              <Text>Confluence pages to check for documentation</Text>
+              <Select options={opt('maxPages', PAGES_HINT, 'pages')}
                 value={opt('maxPages', PAGES_HINT, 'pages').find((o) => o.value === form.maxPages)}
                 onChange={(o) => setForm({ ...form, maxPages: o.value })} />
             </Stack>
             <Stack space="space.050">
-              <Label labelFor="goalProject">Goals project key</Label>
-              <Textfield id="goalProject" value={form.goalProject} onChange={(e) => setForm({ ...form, goalProject: e.target.value })} />
+              <Text>Goals project key</Text>
+              <Textfield value={form.goalProject} onChange={(e) => setForm({ ...form, goalProject: e.target.value })} />
               <Text>One issue per company goal. Link epics to the goal they support.</Text>
             </Stack>
             <Stack space="space.050">
-              <Label labelFor="onTrackLabel">Label that marks work as reported on track</Label>
-              <Textfield id="onTrackLabel" value={form.onTrackLabel} onChange={(e) => setForm({ ...form, onTrackLabel: e.target.value })} />
+              <Text>Label that marks work as reported on track</Text>
+              <Textfield value={form.onTrackLabel} onChange={(e) => setForm({ ...form, onTrackLabel: e.target.value })} />
             </Stack>
             {error && <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage>}
           </Stack>
         )}
+        </ErrorBoundary>
       </ModalBody>
       <ModalFooter>
         <Button appearance="subtle" onClick={onClose}>Cancel</Button>
