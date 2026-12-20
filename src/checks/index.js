@@ -3,6 +3,8 @@ import { buildVectors, cosine, sharedTerms, topTerms } from '../lib/text';
 
 const DAY = 86400000;
 const SEVERITY_RANK = { high: 0, medium: 1, low: 2 };
+// Within a severity, problems between teams come first: they are the ones nobody owns.
+const CHECK_RANK = ['overlap', 'statusReality', 'hiddenDependency', 'noGoal', 'spreadThin', 'singlePoint', 'undocumented'];
 const pct = (x) => `${Math.round(x * 100)}%`;
 const days = (now, t) => Math.floor((now - t) / DAY);
 const isDone = (i) => i.statusCategory === 'done';
@@ -300,7 +302,9 @@ export const runChecks = (snapshot, settings) => {
   };
   const findings = Object.values(results).flat()
     .map((f) => ({ ...f, id: findingId(f) }))
-    .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || b.teams.length - a.teams.length);
+    .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]
+      || CHECK_RANK.indexOf(a.check) - CHECK_RANK.indexOf(b.check)
+      || b.teams.length - a.teams.length);
 
   const teams = Object.values(snapshot.projects)
     .map((p) => {
