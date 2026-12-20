@@ -67,7 +67,7 @@ const toIssue = (raw, now, healthFieldIds, settings) => {
     text: adfToText(f.description).slice(0, 1500),
     status: f.status?.name,
     statusCategory: f.status?.statusCategory?.key, // new | indeterminate | done
-    assignee: f.assignee ? { id: f.assignee.accountId, name: f.assignee.displayName } : null,
+    assignee: f.assignee ? { id: f.assignee.accountId, name: (f.assignee.displayName || '').trim() } : null,
     parent: f.parent?.key || null,
     created: demo?.createdDaysAgo != null ? now - demo.createdDaysAgo * DAY : Date.parse(f.created),
     updatedAt,
@@ -94,7 +94,7 @@ const fetchProjects = async () => {
         key: p.key,
         name: p.name,
         type: p.projectTypeKey,
-        lead: p.lead ? { id: p.lead.accountId, name: p.lead.displayName } : null,
+        lead: p.lead ? { id: p.lead.accountId, name: (p.lead.displayName || '').trim() } : null,
       };
     }
     if (page.isLast || !page.values?.length) break;

@@ -177,7 +177,7 @@ const noGoal = (ctx) => {
     return [{
       check: 'noGoal',
       severity: 'medium',
-      title: `Only ${linked.length} of ${activeEpics.size} active epics are linked to a company goal`,
+      title: `Only ${linked.length} of ${activeEpics.size} active epics ${linked.length === 1 ? 'is' : 'are'} linked to a company goal`,
       explanation: `Across ${teams.length} ${teams.length === 1 ? 'team' : 'teams'}, most active work is not connected to any goal, so nobody can see which work serves which priority. Linking each epic to the goal it supports makes goal health visible on the Leaders tab.`,
       teams,
       owner: null,
