@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import ForgeReconciler, {
-  Badge, Box, Button, DynamicTable, EmptyState, Heading, Inline, LineChart, Link, Lozenge, SectionMessage,
+  BarChart, Badge, Box, Button, DynamicTable, EmptyState, Heading, Inline, Link, Lozenge, SectionMessage,
   Select, Spinner, Stack, StackBarChart, Tab, TabList, TabPanel, Tabs, Text, xcss,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
@@ -111,10 +111,9 @@ const LeadersPanel = ({ data, teamNames, onCheck }) => {
     .map((t) => ({ t, n: open.filter((f) => f.teams.includes(t)).length }))
     .sort((a, b) => b.n - a.n);
 
-  const trendRows = history.flatMap((h) => {
+  const trendRows = history.slice(-10).map((h) => {
     const d = new Date(h.at);
-    const label = `${d.toLocaleString('en-US', { month: 'short', day: 'numeric' })} ${d.toTimeString().slice(0, 5)}`;
-    return [{ scan: label, severity: 'High', count: h.high }, { scan: label, severity: 'Medium', count: h.medium }];
+    return { scan: `${d.toLocaleString('en-US', { month: 'short', day: 'numeric' })} ${d.toTimeString().slice(0, 5)}`, count: h.high };
   });
 
   return (
@@ -186,8 +185,9 @@ const LeadersPanel = ({ data, teamNames, onCheck }) => {
 
       <Stack space="space.150">
         <Heading size="medium">Trend</Heading>
+        <Text>High-severity findings in each of the last {trendRows.length} scans.</Text>
         {history.length >= 2
-          ? <LineChart data={trendRows} xAccessor="scan" yAccessor="count" colorAccessor="severity" height={260} />
+          ? <BarChart data={trendRows} xAccessor="scan" yAccessor="count" height={240} />
           : <Text>The trend appears after the second scan. Blindspot scans daily, or click Scan now.</Text>}
       </Stack>
     </Stack>
