@@ -25,6 +25,12 @@ export const scanWorker = async (event) => {
     await setChunked('epicIndex', result.epicIndex, 100);
     await kvs.set('idf', result.idf);
     await kvs.set('teams', result.teams);
+    await kvs.set('leaders', result.leaders);
+    // Keep a short history of finding counts so leaders can see the trend.
+    const bySeverity = (sev) => result.findings.filter((f) => f.severity === sev).length;
+    const history = ((await kvs.get('history')) || []).slice(-29);
+    history.push({ at: Date.now(), high: bySeverity('high'), medium: bySeverity('medium'), low: bySeverity('low') });
+    await kvs.set('history', history);
     await kvs.set('scan:meta', { ...result.meta, baseUrl: snapshot.baseUrl, finishedAt: Date.now(), tookMs: Date.now() - started });
     await setStatus({ state: 'done', trigger: event.body?.trigger });
   } catch (e) {

@@ -307,6 +307,57 @@ const undocumented = (ctx) => {
   return out;
 };
 
+// Portfolio view for leaders: each goal's reported status next to what the work shows,
+// and how much of each team's recent effort is tied to a goal.
+const leadersView = (ctx, findings) => {
+  const { settings: s, now } = ctx;
+  const goalEpics = (goal) => ctx.workIssues.filter((e) => e.isEpic && (e.parent === goal.key || e.links.some((l) => l.key === goal.key)));
+  const blockedKeys = new Set(findings.filter((f) => f.check === 'hiddenDependency').map((f) => f.evidence[1]));
+
+  const goals = ctx.goals.map((g) => {
+    const epics = goalEpics(g);
+    const work = epics.flatMap((e) => ctx.children.get(e.key) || []);
+    const open = work.filter((w) => !isDone(w));
+    const stalled = open.filter((w) => days(now, w.movedAt) >= s.statusStallDays);
+    const blocked = open.filter((w) => blockedKeys.has(w.key));
+    const share = open.length ? stalled.length / open.length : 0;
+    const overdue = epics.some((e) => e.due && e.due < now && !isDone(e));
+    let actual;
+    if (isDone(g)) actual = 'Done';
+    else if (!epics.length) actual = 'No work linked';
+    else if (share >= 0.7 || (share >= s.statusStallShare && blocked.length)) actual = 'Off track';
+    else if (share >= s.statusStallShare || overdue || blocked.length) actual = 'At risk';
+    else actual = 'On track';
+    return {
+      key: g.key,
+      summary: g.summary,
+      reported: g.labels.includes(s.onTrackLabel) ? 'On track' : g.status,
+      actual,
+      epics: epics.map((e) => e.key),
+      teams: [...new Set(epics.map((e) => e.project))],
+      open: open.length,
+      stalled: stalled.length,
+      blocked: blocked.length,
+    };
+  });
+
+  const order = ['Off track', 'At risk', 'On track', 'No work linked', 'Done'];
+  goals.sort((a, b) => order.indexOf(a.actual) - order.indexOf(b.actual));
+
+  const since = now - 30 * DAY;
+  const linked = (epic) => ctx.goalKeys.has(epic.parent) || epic.links.some((l) => ctx.goalKeys.has(l.key));
+  const effort = {};
+  for (const i of ctx.workIssues) {
+    if (i.isEpic || i.updatedAt < since) continue;
+    const e = effort[i.project] || (effort[i.project] = { team: i.project, goal: 0, noGoal: 0, noEpic: 0 });
+    const epic = i.parent && ctx.byKey.get(i.parent);
+    if (!epic?.isEpic) e.noEpic++;
+    else if (linked(epic)) e.goal++;
+    else e.noGoal++;
+  }
+  return { goals, effort: Object.values(effort).sort((a, b) => (b.goal + b.noGoal + b.noEpic) - (a.goal + a.noGoal + a.noEpic)) };
+};
+
 const findingId = (f) => createHash('sha1').update(`${f.check}|${[...f.evidence].sort().join(',')}`).digest('hex').slice(0, 16);
 
 export const runChecks = (snapshot, settings) => {
@@ -327,6 +378,8 @@ export const runChecks = (snapshot, settings) => {
       || CHECK_RANK.indexOf(a.check) - CHECK_RANK.indexOf(b.check)
       || b.teams.length - a.teams.length);
 
+  const leaders = leadersView(ctx, findings);
+
   const teams = Object.values(snapshot.projects)
     .map((p) => {
       const issues = ctx.workIssues.filter((i) => i.project === p.key);
@@ -344,6 +397,7 @@ export const runChecks = (snapshot, settings) => {
   return {
     findings,
     teams,
+    leaders,
     epicIndex: ov.index,
     idf: ov.idf || {},
     meta: {

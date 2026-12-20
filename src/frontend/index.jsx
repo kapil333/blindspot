@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import ForgeReconciler, {
-  Badge, Box, Button, DynamicTable, EmptyState, Heading, Inline, Link, Lozenge, SectionMessage,
-  Select, Spinner, Stack, Tab, TabList, TabPanel, Tabs, Text, xcss,
+  Badge, Box, Button, DynamicTable, EmptyState, Heading, Inline, LineChart, Link, Lozenge, SectionMessage,
+  Select, Spinner, Stack, StackBarChart, Tab, TabList, TabPanel, Tabs, Text, xcss,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 
@@ -75,12 +75,133 @@ const FindingCard = ({ finding, checks, teamNames, baseUrl, onState }) => {
   );
 };
 
+const GOAL_HEALTH = {
+  'On track': 'success',
+  'At risk': 'moved',
+  'Off track': 'removed',
+  'No work linked': 'default',
+  Done: 'success',
+};
+
+const SHORT_CHECK = {
+  overlap: 'Overlap',
+  statusReality: 'Status',
+  hiddenDependency: 'Blocked',
+  noGoal: 'No goal',
+  singlePoint: 'One expert',
+  spreadThin: 'Spread thin',
+  undocumented: 'No docs',
+};
+
+const LeadersPanel = ({ data, teamNames, onCheck }) => {
+  const { leaders, findings, checks, meta, history } = data;
+  const name = (k) => teamNames[k] || k;
+  const goals = leaders?.goals || [];
+  const mismatches = goals.filter((g) => g.reported === 'On track' && ['At risk', 'Off track'].includes(g.actual)).length;
+
+  const effortRows = (leaders?.effort || []).slice(0, 8).flatMap((e) => [
+    { team: name(e.team), kind: 'Tied to a goal', count: e.goal },
+    { team: name(e.team), kind: 'Epic with no goal', count: e.noGoal },
+    { team: name(e.team), kind: 'Not in any epic', count: e.noEpic },
+  ]);
+
+  const open = findings.filter((f) => f.state !== 'dismissed');
+  const hotTeams = [...new Set(open.flatMap((f) => f.teams))]
+    .map((t) => ({ t, n: open.filter((f) => f.teams.includes(t)).length }))
+    .sort((a, b) => b.n - a.n);
+
+  const trendRows = history.flatMap((h) => {
+    const d = new Date(h.at);
+    const label = `${d.toLocaleString('en-US', { month: 'short', day: 'numeric' })} ${d.toTimeString().slice(0, 5)}`;
+    return [{ scan: label, severity: 'High', count: h.high }, { scan: label, severity: 'Medium', count: h.medium }];
+  });
+
+  return (
+    <Stack space="space.400">
+      <Stack space="space.150">
+        <Heading size="medium">Goals: reported vs. what the work shows</Heading>
+        {goals.length ? (
+          <>
+            <Text>
+              {mismatches
+                ? `${mismatches} of ${goals.length} goals are reported on track while the work behind them says otherwise.`
+                : `The reported status of all ${goals.length} goals matches the work behind them.`}
+            </Text>
+            <DynamicTable
+              head={{ cells: [
+                { key: 'goal', content: 'Goal' }, { key: 'reported', content: 'Reported' }, { key: 'actual', content: 'Blindspot sees' },
+                { key: 'work', content: 'Work behind it' }, { key: 'teams', content: 'Teams' },
+              ] }}
+              rows={goals.map((g) => ({
+                key: g.key,
+                cells: [
+                  { key: 'goal', content: <Link href={`${meta.baseUrl}/browse/${g.key}`} openNewTab>{`${g.key} ${g.summary}`}</Link> },
+                  { key: 'reported', content: <Lozenge appearance={g.reported === 'On track' ? 'success' : 'default'}>{g.reported}</Lozenge> },
+                  { key: 'actual', content: <Lozenge appearance={GOAL_HEALTH[g.actual]} isBold>{g.actual}</Lozenge> },
+                  { key: 'work', content: <Text>{g.epics.length ? `${g.open} open, ${g.stalled} stalled${g.blocked ? `, ${g.blocked} blocked by another team` : ''}` : 'No epics linked'}</Text> },
+                  { key: 'teams', content: <Text>{g.teams.map(name).join(', ') || '—'}</Text> },
+                ],
+              }))}
+            />
+          </>
+        ) : (
+          <SectionMessage appearance="information" title="No goals found">
+            <Text>Create a Jira project with the key {data.settingsGoalProject || 'GOAL'}, add one issue per goal and link epics to it to compare reported and actual goal health.</Text>
+          </SectionMessage>
+        )}
+      </Stack>
+
+      {effortRows.length > 0 && (
+        <Stack space="space.150">
+          <Heading size="medium">Where recent effort goes</Heading>
+          <Text>Issues updated in the last 30 days, by whether their epic supports a company goal.</Text>
+          <StackBarChart data={effortRows} xAccessor="team" yAccessor="count" colorAccessor="kind" height={320} />
+        </Stack>
+      )}
+
+      <Stack space="space.150">
+        <Heading size="medium">Team hotspots</Heading>
+        <Text>Open findings by team and type. Select a type to see those findings.</Text>
+        <DynamicTable
+          head={{ cells: [
+            { key: 'team', content: 'Team' },
+            ...Object.keys(checks).map((k) => ({ key: k, content: <Button appearance="link" spacing="none" onClick={() => onCheck({ value: k, label: checks[k] })}>{SHORT_CHECK[k]}</Button> })),
+            { key: 'total', content: 'Total' },
+          ] }}
+          rows={hotTeams.map(({ t, n }) => ({
+            key: t,
+            cells: [
+              { key: 'team', content: <Text>{name(t)}</Text> },
+              ...Object.keys(checks).map((k) => {
+                const c = open.filter((f) => f.check === k && f.teams.includes(t)).length;
+                return { key: k, content: c ? <Badge appearance={k === 'overlap' || k === 'statusReality' || k === 'hiddenDependency' ? 'important' : 'default'}>{c}</Badge> : <Text>–</Text> };
+              }),
+              { key: 'total', content: <Text>{String(n)}</Text> },
+            ],
+          }))}
+          rowsPerPage={12}
+        />
+      </Stack>
+
+      <Stack space="space.150">
+        <Heading size="medium">Trend</Heading>
+        {history.length >= 2
+          ? <LineChart data={trendRows} xAccessor="scan" yAccessor="count" colorAccessor="severity" height={260} />
+          : <Text>The trend appears after the second scan. Blindspot scans daily, or click Scan now.</Text>}
+      </Stack>
+    </Stack>
+  );
+};
+
 const App = () => {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [checkFilter, setCheckFilter] = useState(null);
   const [teamFilter, setTeamFilter] = useState(null);
   const [stateFilter, setStateFilter] = useState({ label: 'Open', value: 'open' });
+  const [tab, setTab] = useState(0);
+  // Links in the Teams and Leaders tabs filter the findings and jump to them.
+  const showFindings = (setter) => (value) => { setter(value); setTab(0); };
 
   const load = useCallback(async () => {
     try {
@@ -175,12 +296,10 @@ const App = () => {
         { key: 'epics', content: <Text>{String(t.activeEpics)}</Text> },
         { key: 'recent', content: <Text>{String(t.recentIssues)}</Text> },
         { key: 'findings', content: open.length ? <Badge appearance="important">{open.length}</Badge> : <Text>0</Text> },
-        { key: 'go', content: <Button appearance="link" onClick={() => setTeamFilter({ value: t.key, label: t.name })}>View findings</Button> },
+        { key: 'go', content: <Button appearance="link" onClick={() => showFindings(setTeamFilter)({ value: t.key, label: t.name })}>View findings</Button> },
       ],
     };
   });
-
-  const countBy = (check) => data.findings.filter((f) => f.check === check && f.state !== 'dismissed').length;
 
   return (
     <Page>
@@ -198,7 +317,7 @@ const App = () => {
           <Text>{data.hiddenCount} more findings involve work you don't have access to, so they are hidden.</Text>
         </SectionMessage>
       )}
-      <Tabs id="blindspot-tabs">
+      <Tabs id="blindspot-tabs" selected={tab} onChange={setTab}>
         <TabList>
           <Tab>Findings</Tab>
           <Tab>Teams</Tab>
@@ -241,24 +360,7 @@ const App = () => {
         {data.isLeader && (
           <TabPanel>
             <Box paddingBlock="space.200">
-              <Stack space="space.200">
-                <Text>Portfolio signals across every team you can see.</Text>
-                <DynamicTable
-                  head={{ cells: [{ key: 'check', content: 'Signal' }, { key: 'count', content: 'Open findings' }] }}
-                  rows={Object.entries(data.checks).map(([k, label]) => ({
-                    key: k,
-                    cells: [
-                      { key: 'check', content: <Button appearance="link" onClick={() => setCheckFilter({ value: k, label })}>{label}</Button> },
-                      { key: 'count', content: <Text>{String(countBy(k))}</Text> },
-                    ],
-                  }))}
-                />
-                {data.meta.goals === 0 && (
-                  <SectionMessage appearance="information" title="No goals found">
-                    <Text>Create a Jira project with the key GOAL and link epics to its issues to enable the "Work tied to no goal" check.</Text>
-                  </SectionMessage>
-                )}
-              </Stack>
+              <LeadersPanel data={data} teamNames={teamNames} onCheck={showFindings(setCheckFilter)} />
             </Box>
           </TabPanel>
         )}

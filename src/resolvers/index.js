@@ -20,9 +20,14 @@ resolver.define('getOverview', async () => {
   const visible = await filterVisible(all);
   const findings = visible.map((f) => ({ ...f, state: states[f.id]?.state || 'new', stateBy: states[f.id]?.by }));
 
+  // Portfolio data is computed by the app across all projects, so only Jira admins see it.
+  const [leaders, history] = isLeader ? await Promise.all([kvs.get('leaders'), kvs.get('history')]) : [null, null];
+
   return {
     status,
     meta,
+    leaders,
+    history: history || [],
     checks: CHECKS,
     isLeader,
     hiddenCount: all.length - visible.length,
