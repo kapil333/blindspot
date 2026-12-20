@@ -35,7 +35,6 @@ const describe = (f, names, baseUrl) => ({
 });
 
 export const getFindingsAction = async (payload) => {
-  console.log('getFindingsAction', JSON.stringify(payload || {}).slice(0, 300));
   const data = await loadVisibleFindings();
   if (!data) return notScanned;
   const { team, check, severity } = payload || {};
@@ -52,7 +51,6 @@ export const getFindingsAction = async (payload) => {
 };
 
 export const explainFindingAction = async (payload) => {
-  console.log('explainFindingAction', JSON.stringify(payload || {}).slice(0, 300));
   const data = await loadVisibleFindings();
   if (!data) return notScanned;
   const f = data.findings.find((x) => x.id === payload?.findingId);
@@ -61,7 +59,6 @@ export const explainFindingAction = async (payload) => {
 };
 
 export const checkBeforeStartingAction = async (payload) => {
-  console.log('checkBeforeStartingAction', JSON.stringify(payload || {}).slice(0, 300));
   const meta = await kvs.get('scan:meta');
   if (!meta) return notScanned;
   const [index, idf, teams] = await Promise.all([getChunked('epicIndex'), kvs.get('idf'), kvs.get('teams')]);
@@ -97,7 +94,6 @@ export const checkBeforeStartingAction = async (payload) => {
 };
 
 export const teamSnapshotAction = async (payload) => {
-  console.log('teamSnapshotAction', JSON.stringify(payload || {}).slice(0, 300));
   const data = await loadVisibleFindings();
   if (!data) return notScanned;
   const teams = (await kvs.get('teams')) || [];
