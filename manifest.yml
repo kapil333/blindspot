@@ -126,6 +126,11 @@ permissions:
     - read:jira-user
     - storage:app
     - read:page:confluence
+    - read:graph:team:atlassian
+    - read:graph:user:atlassian
+    - read:graph:goal:atlassian
+    - read:graph:project:atlassian
+    - read:graph:issue:jira
 app:
   runtime:
     name: nodejs26.x

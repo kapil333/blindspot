@@ -261,6 +261,8 @@ const overlap = (ctx) => {
   for (let a = 0; a < docs.length; a++) {
     for (let b = a + 1; b < docs.length; b++) {
       if (docs[a].project === docs[b].project) continue;
+      // Epics already linked to each other are known to both teams, so not a blind spot.
+      if (ctx.byKey.get(docs[a].key)?.links.some((l) => l.key === docs[b].key)) continue;
       const sim = cosine(vectors[a], vectors[b]);
       const shared = sharedTerms(vectors[a], vectors[b]);
       if (sim < ctx.settings.overlapThreshold || shared.length < 2) continue;
