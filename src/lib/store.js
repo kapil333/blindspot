@@ -28,6 +28,9 @@ export const getChunked = async (prefix) => {
 export const DEFAULT_SETTINGS = {
   windowDays: 90,
   maxIssues: 5000,
+  maxPages: 500,
+  // Work with no activity for this long is treated as abandoned, whatever the scan window.
+  abandonedDays: 90,
   goalProject: 'GOAL',
   onTrackLabel: 'on-track',
   thinWindowDays: 14,
@@ -40,6 +43,37 @@ export const DEFAULT_SETTINGS = {
   overlapThreshold: 0.3,
   undocMinChildren: 10,
   leaderGroup: '',
+};
+
+// Values an admin can choose on the settings dialog. Presets keep a scan within
+// Forge's 15-minute limit for a queue consumer.
+export const SETTING_OPTIONS = {
+  windowDays: [30, 60, 90, 180, 365],
+  maxPages: [250, 500, 1000, 2000, 5000],
+};
+
+export const saveSettings = async (input) => {
+  const current = await getSettings();
+  const next = { ...current };
+  for (const key of Object.keys(SETTING_OPTIONS)) {
+    if (input[key] != null) {
+      const value = Number(input[key]);
+      if (!SETTING_OPTIONS[key].includes(value)) throw new Error(`Invalid value for ${key}`);
+      next[key] = value;
+    }
+  }
+  if (input.goalProject != null) {
+    const key = String(input.goalProject).trim().toUpperCase();
+    if (!/^[A-Z][A-Z0-9_]{1,9}$/.test(key)) throw new Error('Goals project key must look like a Jira project key, e.g. GOAL');
+    next.goalProject = key;
+  }
+  if (input.onTrackLabel != null) {
+    const label = String(input.onTrackLabel).trim();
+    if (!/^[^\s]{1,50}$/.test(label)) throw new Error('The on-track label must be a single Jira label without spaces');
+    next.onTrackLabel = label;
+  }
+  await kvs.set('settings', next);
+  return next;
 };
 
 export const getSettings = async () => ({ ...DEFAULT_SETTINGS, ...((await kvs.get('settings')) || {}) });

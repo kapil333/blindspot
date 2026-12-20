@@ -83,7 +83,7 @@ const hiddenDependency = (ctx) => {
       const stalled = days(now, blocker.movedAt);
       if (isDone(blocker) || isDone(blocked) || stalled < s.blockerStallDays) continue;
       // Someone must still care about the blocked work, or this is abandoned, not hidden.
-      if (blocked.updatedAt < now - s.windowDays * DAY) continue;
+      if (blocked.updatedAt < now - s.abandonedDays * DAY) continue;
       const active = blocked.statusCategory === 'indeterminate';
       out.push({
         check: 'hiddenDependency',
@@ -191,7 +191,7 @@ const statusReality = (ctx) => {
     const overdue = item.due && item.due < now;
     // Ignore abandoned work: nothing on it or under it changed within the scan window.
     const lastTouch = Math.max(item.updatedAt, ...work.map((w) => w.updatedAt));
-    if (lastTouch < now - s.windowDays * DAY) return null;
+    if (lastTouch < now - s.abandonedDays * DAY) return null;
     if (onTrack && open.length >= 3 && share >= s.statusStallShare) return { kind: 'stalled', open, stalled, share, overdue };
     if (overdue && open.length) return { kind: 'overdue', open, onTrack };
     return null;
@@ -404,6 +404,8 @@ export const runChecks = (snapshot, settings) => {
     idf: ov.idf || {},
     meta: {
       goalProject: settings.goalProject,
+      windowDays: settings.windowDays,
+      maxPages: settings.maxPages,
       projectNames: Object.fromEntries(Object.values(snapshot.projects).map((p) => [p.key, p.name])),
       issues: snapshot.issues.length,
       pages: snapshot.pages ? snapshot.pages.length : null,

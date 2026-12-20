@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import ForgeReconciler, {
-  BarChart, Badge, Box, Button, DynamicTable, EmptyState, Heading, Inline, Link, Lozenge, SectionMessage,
-  Select, Spinner, Stack, StackBarChart, Tab, TabList, TabPanel, Tabs, Text, xcss,
+  BarChart, Badge, Box, Button, DynamicTable, EmptyState, Heading, Inline, Label, Link, Lozenge, Modal, ModalBody,
+  ModalFooter, ModalHeader, ModalTitle, ModalTransition, SectionMessage, Select, Spinner, Stack, StackBarChart,
+  Tab, TabList, TabPanel, Tabs, Text, Textfield, xcss,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 
@@ -194,6 +195,79 @@ const LeadersPanel = ({ data, teamNames, onCheck }) => {
   );
 };
 
+const WINDOW_HINT = { 30: 'fastest', 60: 'fast', 90: 'recommended', 180: 'slower on busy sites', 365: 'slowest; may hit the 5,000-issue cap' };
+const PAGES_HINT = { 250: 'fastest', 500: 'recommended', 1000: 'slower', 2000: 'slower', 5000: 'slowest' };
+
+// Admin-only dialog for what the scan covers. Changes apply from the next scan.
+const SettingsModal = ({ onClose, onSaved }) => {
+  const [form, setForm] = useState(null);
+  const [options, setOptions] = useState(null);
+  const [error, setError] = useState(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    invoke('getSettings').then(({ settings, options: o }) => { setForm(settings); setOptions(o); });
+  }, []);
+
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await invoke('saveSettings', {
+        windowDays: form.windowDays,
+        maxPages: form.maxPages,
+        goalProject: form.goalProject,
+        onTrackLabel: form.onTrackLabel,
+      });
+      onSaved();
+    } catch (e) {
+      setError(e.message || String(e));
+      setSaving(false);
+    }
+  };
+
+  const opt = (key, hints, unit) => options[key].map((v) => ({ value: v, label: `${v.toLocaleString('en-US')} ${unit} (${hints[v]})` }));
+
+  return (
+    <Modal onClose={onClose}>
+      <ModalHeader><ModalTitle>Scan settings</ModalTitle></ModalHeader>
+      <ModalBody>
+        {!form ? <Spinner /> : (
+          <Stack space="space.200">
+            <Text>These settings apply to everyone and take effect from the next scan.</Text>
+            <Stack space="space.050">
+              <Label labelFor="windowDays">Scan issues updated in the last</Label>
+              <Select inputId="windowDays" options={opt('windowDays', WINDOW_HINT, 'days')}
+                value={opt('windowDays', WINDOW_HINT, 'days').find((o) => o.value === form.windowDays)}
+                onChange={(o) => setForm({ ...form, windowDays: o.value })} />
+            </Stack>
+            <Stack space="space.050">
+              <Label labelFor="maxPages">Confluence pages to check for documentation</Label>
+              <Select inputId="maxPages" options={opt('maxPages', PAGES_HINT, 'pages')}
+                value={opt('maxPages', PAGES_HINT, 'pages').find((o) => o.value === form.maxPages)}
+                onChange={(o) => setForm({ ...form, maxPages: o.value })} />
+            </Stack>
+            <Stack space="space.050">
+              <Label labelFor="goalProject">Goals project key</Label>
+              <Textfield id="goalProject" value={form.goalProject} onChange={(e) => setForm({ ...form, goalProject: e.target.value })} />
+              <Text>One issue per company goal. Link epics to the goal they support.</Text>
+            </Stack>
+            <Stack space="space.050">
+              <Label labelFor="onTrackLabel">Label that marks work as reported on track</Label>
+              <Textfield id="onTrackLabel" value={form.onTrackLabel} onChange={(e) => setForm({ ...form, onTrackLabel: e.target.value })} />
+            </Stack>
+            {error && <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage>}
+          </Stack>
+        )}
+      </ModalBody>
+      <ModalFooter>
+        <Button appearance="subtle" onClick={onClose}>Cancel</Button>
+        <Button appearance="primary" onClick={save} isDisabled={!form || saving}>{saving ? 'Saving…' : 'Save'}</Button>
+      </ModalFooter>
+    </Modal>
+  );
+};
+
 const App = () => {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -201,6 +275,8 @@ const App = () => {
   const [teamFilter, setTeamFilter] = useState(null);
   const [stateFilter, setStateFilter] = useState({ label: 'Open', value: 'open' });
   const [tab, setTab] = useState(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [notice, setNotice] = useState(null);
   // Links in the Teams and Leaders tabs filter the findings and jump to them.
   const showFindings = (setter) => (value) => { setter(value); setTab(0); };
 
@@ -226,6 +302,7 @@ const App = () => {
   }, [data?.status?.state, load]);
 
   const runScan = async () => {
+    setNotice(null);
     const status = await invoke('runScan');
     setData((d) => ({ ...d, status }));
   };
@@ -259,8 +336,18 @@ const App = () => {
         <Button appearance="primary" onClick={runScan} isDisabled={running}>
           {running ? 'Scanning…' : data.meta ? 'Scan now' : 'Run first scan'}
         </Button>
+        {data.isLeader && <Button appearance="subtle" onClick={() => setSettingsOpen(true)}>Scan settings</Button>}
       </Inline>
       <Text>Problems that fall between teams, found in your Jira and Confluence activity.</Text>
+      {notice && <SectionMessage appearance="success"><Text>{notice}</Text></SectionMessage>}
+      <ModalTransition>
+        {settingsOpen && (
+          <SettingsModal
+            onClose={() => setSettingsOpen(false)}
+            onSaved={() => { setSettingsOpen(false); setNotice('Settings saved. Click Scan now to apply them.'); }}
+          />
+        )}
+      </ModalTransition>
     </Stack>
   );
 
@@ -307,7 +394,7 @@ const App = () => {
     <Stack space="space.300">
       {header}
       <Inline space="space.200" alignBlock="center" shouldWrap>
-        <Text>Last scan {ago(data.meta.finishedAt)}: scanned {data.meta.issues.toLocaleString('en-US')} issues{data.meta.pages != null ? ` and ${data.meta.pages.toLocaleString('en-US')} Confluence pages` : ''}</Text>
+        <Text>Last scan {ago(data.meta.finishedAt)}: scanned {data.meta.issues.toLocaleString('en-US')} issues{data.meta.windowDays ? ` from the last ${data.meta.windowDays} days` : ''}{data.meta.pages != null ? ` and ${data.meta.pages.toLocaleString('en-US')} Confluence pages` : ''}</Text>
         <Lozenge appearance="removed">{bySeverity('high')} high</Lozenge>
         <Lozenge appearance="moved">{bySeverity('medium')} medium</Lozenge>
         <Lozenge>{bySeverity('low')} low</Lozenge>

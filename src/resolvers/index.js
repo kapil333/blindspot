@@ -2,7 +2,7 @@ import Resolver from '@forge/resolver';
 import { kvs } from '@forge/kvs';
 import { CHECKS } from '../checks';
 import { filterVisible, isJiraAdmin } from '../lib/visibility';
-import { getChunked, getFindingStates, getStatus, setFindingState } from '../lib/store';
+import { SETTING_OPTIONS, getChunked, getFindingStates, getSettings, getStatus, saveSettings, setFindingState } from '../lib/store';
 import { requestScan } from '../scan';
 
 const resolver = new Resolver();
@@ -34,6 +34,14 @@ resolver.define('getOverview', async () => {
     findings,
     teams: teams || [],
   };
+});
+
+resolver.define('getSettings', async () => ({ settings: await getSettings(), options: SETTING_OPTIONS }));
+
+resolver.define('saveSettings', async ({ payload }) => {
+  // Settings change the scan for everyone, so only Jira admins may save them.
+  if (!(await isJiraAdmin())) throw new Error('Only Jira administrators can change Blindspot settings.');
+  return saveSettings(payload || {});
 });
 
 resolver.define('runScan', async () => requestScan('manual'));

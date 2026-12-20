@@ -29,7 +29,7 @@ Blindspot is a Forge app for Jira and Confluence. It scans recent work across ev
 
 ## How it works
 
-1. A scan (daily, or **Scan now**) runs in a Forge queue consumer as the app. It reads issues updated in the last 90 days, open epics and their children, goals, cross-team blockers and recent Confluence pages.
+1. A scan (daily, or **Scan now**) runs in a Forge queue consumer as the app. It reads issues updated in the scan window (90 days by default), open epics and their children, goals, cross-team blockers and recent Confluence pages (500 by default). Jira admins can change both, plus the goals project key and on-track label, under **Scan settings**.
 2. Seven pure check functions turn that snapshot into findings, stored in Forge storage.
 3. The page and the Rovo actions read findings through a permission filter that asks Jira, as the current user, which evidence issues they can see.
 

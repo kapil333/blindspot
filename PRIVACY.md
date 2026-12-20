@@ -10,9 +10,9 @@ Blindspot runs entirely on Atlassian's Forge platform. It has no external server
 
 ## What the app reads
 
-- Jira issues updated in the last 90 days, open epics and their child issues: summary, description, status, assignee, parent, links, labels, components and dates.
+- Jira issues updated within the scan window (90 days by default; a Jira administrator can choose 30 to 365 days), open epics and their child issues: summary, description, status, assignee, parent, links, labels, components and dates.
 - Jira project names and project leads.
-- Titles and text of up to 500 recent Confluence pages, used only to find mentions of Jira issue keys.
+- Titles and text of the most recently edited Confluence pages (500 by default; a Jira administrator can choose 250 to 5,000), used only to find mentions of Jira issue keys. Page text is not stored.
 - Atlassian Teams and goals, through the Teamwork Graph, read as the signed-in user.
 
 ## What the app stores

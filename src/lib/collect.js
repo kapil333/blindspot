@@ -84,7 +84,7 @@ const fetchProjects = async () => {
   return projects;
 };
 
-const fetchPages = async () => {
+const fetchPages = async (limit) => {
   const pages = [];
   let cursor;
   try {
@@ -102,7 +102,7 @@ const fetchPages = async () => {
       }
       const next = data._links?.next;
       cursor = next ? new URL(next, 'https://x').searchParams.get('cursor') : null;
-    } while (cursor && pages.length < 500);
+    } while (cursor && pages.length < limit);
   } catch (e) {
     console.warn('Confluence pages unavailable', e.message);
     return pages.length ? pages : null;
@@ -152,7 +152,7 @@ export const collect = async (settings) => {
     }
   }
 
-  const pages = await fetchPages();
+  const pages = await fetchPages(settings.maxPages);
   return {
     now,
     baseUrl: serverInfo.baseUrl,
