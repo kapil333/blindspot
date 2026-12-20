@@ -142,12 +142,18 @@ const singlePoint = (ctx) => {
   return out;
 };
 
-// 4. Work tied to no goal.
+// 4. Work tied to no goal. Goal links are optional: with no goals this check is off,
+// and when most work is unlinked it reports one company-level gap instead of one
+// finding per team. Per-team findings appear only when linking is the norm.
+const LINKING_NORM = 0.5;
+
 const noGoal = (ctx) => {
   if (!ctx.goals.length) return [];
   const { now } = ctx;
   const since = now - 30 * DAY;
   const linkedToGoal = (epic) => ctx.goalKeys.has(epic.parent) || epic.links.some((l) => ctx.goalKeys.has(l.key));
+
+  const activeEpics = new Map();
   const byTeam = new Map();
   for (const i of ctx.workIssues) {
     if (i.isEpic || i.updatedAt < since) continue;
@@ -155,8 +161,29 @@ const noGoal = (ctx) => {
     const t = byTeam.get(i.project);
     t.total++;
     const epic = i.parent && ctx.byKey.get(i.parent);
-    if (epic?.isEpic && !isDone(epic) && !linkedToGoal(epic)) t.unlinked.set(epic.key, (t.unlinked.get(epic.key) || 0) + 1);
+    if (!epic?.isEpic || isDone(epic)) continue;
+    activeEpics.set(epic.key, epic);
+    if (!linkedToGoal(epic)) t.unlinked.set(epic.key, (t.unlinked.get(epic.key) || 0) + 1);
   }
+  if (!activeEpics.size) return [];
+
+  const linked = [...activeEpics.values()].filter(linkedToGoal);
+  const linkedShare = linked.length / activeEpics.size;
+  if (linkedShare < LINKING_NORM) {
+    const unlinked = [...activeEpics.values()].filter((e) => !linkedToGoal(e));
+    const teams = [...new Set(unlinked.map((e) => e.project))];
+    return [{
+      check: 'noGoal',
+      severity: 'medium',
+      title: `Only ${linked.length} of ${activeEpics.size} active epics are linked to a company goal`,
+      explanation: `Across ${teams.length} ${teams.length === 1 ? 'team' : 'teams'}, most active work is not connected to any goal, so nobody can see which work serves which priority. Linking each epic to the goal it supports makes goal health visible on the Leaders tab.`,
+      teams,
+      owner: null,
+      evidence: unlinked.slice(0, 10).map((e) => e.key),
+      metrics: { linked: linked.length, active: activeEpics.size },
+    }];
+  }
+
   const out = [];
   for (const [team, t] of byTeam) {
     if (!t.unlinked.size) continue;
@@ -165,7 +192,7 @@ const noGoal = (ctx) => {
       check: 'noGoal',
       severity: share >= 0.5 ? 'high' : share >= 0.2 ? 'medium' : 'low',
       title: `${pct(share)} of ${ctx.teamName(team)}'s recent work is tied to no goal`,
-      explanation: `${t.unlinked.size} active ${t.unlinked.size === 1 ? 'epic is' : 'epics are'} not linked to any company goal. Either the work supports a goal that should be linked, or it is effort spent outside the company's stated priorities.`,
+      explanation: `${t.unlinked.size} active ${t.unlinked.size === 1 ? 'epic is' : 'epics are'} not linked to any company goal, while most teams link their work. Either the work supports a goal that should be linked, or it is effort spent outside the company's stated priorities.`,
       teams: [team],
       owner: ctx.lead(team),
       evidence: [...t.unlinked.keys()],
@@ -374,8 +401,14 @@ export const runChecks = (snapshot, settings) => {
     overlap: ov.findings,
     undocumented: undocumented(ctx),
   };
+  // People involved in each finding (assignees of its evidence), used to look up
+  // their real Atlassian Teams at view time.
+  const peopleOf = (f) => [...new Set([
+    ...f.evidence.map((k) => ctx.byKey.get(k)?.assignee?.id),
+    f.owner?.id,
+  ].filter(Boolean))].slice(0, 12);
   const findings = Object.values(results).flat()
-    .map((f) => ({ ...f, id: findingId(f) }))
+    .map((f) => ({ ...f, id: findingId(f), people: peopleOf(f) }))
     .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]
       || CHECK_RANK.indexOf(a.check) - CHECK_RANK.indexOf(b.check)
       || b.teams.length - a.teams.length);

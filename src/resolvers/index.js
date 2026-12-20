@@ -4,6 +4,7 @@ import { CHECKS } from '../checks';
 import { filterVisible, isJiraAdmin } from '../lib/visibility';
 import { SETTING_OPTIONS, getChunked, getFindingStates, getSettings, getStatus, saveSettings, setFindingState } from '../lib/store';
 import { requestScan } from '../scan';
+import { withRealTeams } from '../lib/teamwork';
 
 const resolver = new Resolver();
 
@@ -18,7 +19,8 @@ resolver.define('getOverview', async () => {
 
   const [all, states] = await Promise.all([getChunked('findings'), getFindingStates()]);
   const visible = await filterVisible(all);
-  const findings = visible.map((f) => ({ ...f, state: states[f.id]?.state || 'new', stateBy: states[f.id]?.by }));
+  const findings = (await withRealTeams(visible))
+    .map((f) => ({ ...f, state: states[f.id]?.state || 'new', stateBy: states[f.id]?.by }));
 
   // Portfolio data is computed by the app across all projects, so only Jira admins see it.
   const [leaders, history] = isLeader ? await Promise.all([kvs.get('leaders'), kvs.get('history')]) : [null, null];

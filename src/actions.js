@@ -3,6 +3,7 @@ import { CHECKS } from './checks';
 import { tokenize } from './lib/text';
 import { filterVisible, visibleIssueKeys } from './lib/visibility';
 import { getChunked, getFindingStates } from './lib/store';
+import { withRealTeams } from './lib/teamwork';
 
 const notScanned = { message: 'Blindspot has not scanned this site yet. Open Apps > Blindspot in Jira and click "Run first scan".' };
 
@@ -18,7 +19,7 @@ const loadVisibleFindings = async () => {
   const [all, states, teams] = await Promise.all([getChunked('findings'), getFindingStates(), kvs.get('teams')]);
   const names = Object.fromEntries((teams || []).map((t) => [t.key, t.name]));
   const visible = (await filterVisible(all)).filter((f) => states[f.id]?.state !== 'dismissed');
-  return { meta, names, findings: visible };
+  return { meta, names, findings: await withRealTeams(visible) };
 };
 
 const describe = (f, names, baseUrl) => ({
@@ -28,6 +29,7 @@ const describe = (f, names, baseUrl) => ({
   title: f.title,
   explanation: f.explanation,
   teams: f.teams.map((t) => names[t] || t),
+  atlassianTeamsInvolved: (f.realTeams || []).map((t) => t.name),
   suggestedOwner: f.owner?.name || null,
   evidence: f.evidence.map((k) => ({ key: k, url: `${baseUrl}/browse/${k}` })),
 });

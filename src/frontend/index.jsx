@@ -47,6 +47,14 @@ const FindingCard = ({ finding, checks, teamNames, baseUrl, onState }) => {
           {finding.state !== 'new' && <Lozenge appearance="success">{finding.state}</Lozenge>}
         </Inline>
         <Heading size="small">{finding.title}</Heading>
+        {finding.realTeams?.length > 0 && (
+          <Inline space="space.075" alignBlock="center" shouldWrap>
+            <Text>People involved are on:</Text>
+            {finding.realTeams.map((t) => (t.url
+              ? <Link key={t.id} href={t.url} openNewTab>{t.name}</Link>
+              : <Text key={t.id}>{t.name}</Text>))}
+          </Inline>
+        )}
         <Text>{finding.explanation}</Text>
         {finding.owner && <Text>Suggested owner: {finding.owner.name}</Text>}
         {open && (
@@ -152,7 +160,13 @@ const LeadersPanel = ({ data, teamNames, onCheck }) => {
         )}
       </Stack>
 
-      {effortRows.length > 0 && (
+      {effortRows.length > 0 && goals.length === 0 && (
+        <Stack space="space.150">
+          <Heading size="medium">Where recent effort goes</Heading>
+          <Text>Available once goals exist. Every other check works without them.</Text>
+        </Stack>
+      )}
+      {effortRows.length > 0 && goals.length > 0 && (
         <Stack space="space.150">
           <Heading size="medium">Where recent effort goes</Heading>
           <Text>Issues updated in the last 30 days, by whether their epic supports a company goal.</Text>
@@ -441,7 +455,16 @@ const App = () => {
                 </Box>
               </Inline>
               {filtered.length === 0 ? (
-                <EmptyState header="No blind spots match" description="Try clearing the filters, or run a new scan." />
+                data.meta.issues < 20 ? (
+                  <EmptyState
+                    header="Not enough work to analyse yet"
+                    description={`Blindspot found ${data.meta.issues} issues updated in the last ${data.meta.windowDays || 90} days. It looks for problems between teams, so it needs a few projects with active epics and issues. Add work in two or more projects, or try Blindspot on a site with more activity, then click Scan now.`}
+                  />
+                ) : data.findings.length === 0 ? (
+                  <EmptyState header="No blind spots found" description="Blindspot checked recent work across every project you can see and found nothing that falls between teams. It scans again daily." />
+                ) : (
+                  <EmptyState header="No blind spots match these filters" description="Clear the filters to see all findings." />
+                )
               ) : filtered.map((f) => (
                 <FindingCard key={f.id} finding={f} checks={data.checks} teamNames={teamNames} baseUrl={data.meta.baseUrl} onState={setState} />
               ))}
