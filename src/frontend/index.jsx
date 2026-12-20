@@ -231,9 +231,15 @@ const SettingsModal = ({ onClose, onSaved }) => {
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
 
+  const [signals, setSignals] = useState(null);
   useEffect(() => {
-    // Set both together: UI Kit may render between two separate state updates.
-    invoke('getSettings').then(({ settings, options: o }) => { setOptions(o); setForm(settings); });
+    // Options and signals are set before the form, which gates rendering: UI Kit
+    // may render between separate state updates.
+    invoke('getSettings').then(({ settings, options: o, signals: sig }) => {
+      setOptions(o);
+      setSignals(sig);
+      setForm({ ...settings, onTrackText: settings.onTrackLabels.join(', '), atRiskText: settings.atRiskLabels.join(', ') });
+    });
   }, []);
 
   const save = async () => {
