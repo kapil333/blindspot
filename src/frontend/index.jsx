@@ -20,6 +20,11 @@ const cardStyle = xcss({
   backgroundColor: 'elevation.surface',
 });
 
+// The basic layout has no page margin, so the app supplies its own.
+const Page = ({ children }) => (
+  <Box paddingInline="space.400" paddingBlock="space.300">{children}</Box>
+);
+
 const ago = (ms) => {
   const mins = Math.round((Date.now() - ms) / 60000);
   if (mins < 1) return 'just now';
@@ -121,21 +126,25 @@ const App = () => {
       return !stateFilter || f.state === stateFilter.value;
     }), [data, checkFilter, teamFilter, stateFilter]);
 
-  if (error) return <SectionMessage appearance="error" title="Blindspot could not load"><Text>{error}</Text></SectionMessage>;
-  if (!data) return <Spinner size="large" label="Loading Blindspot" />;
+  if (error) return <Page><SectionMessage appearance="error" title="Blindspot could not load"><Text>{error}</Text></SectionMessage></Page>;
+  if (!data) return <Page><Spinner size="large" label="Loading Blindspot" /></Page>;
 
   const running = data.status?.state === 'running';
   const header = (
-    <Inline spread="space-between" alignBlock="center">
+    <Stack space="space.100">
+      <Inline space="space.200" alignBlock="center">
+        <Heading size="large">Blindspot</Heading>
+        <Button appearance="primary" onClick={runScan} isDisabled={running}>
+          {running ? 'Scanning…' : data.meta ? 'Scan now' : 'Run first scan'}
+        </Button>
+      </Inline>
       <Text>Problems that fall between teams, found in your Jira and Confluence activity.</Text>
-      <Button appearance="primary" onClick={runScan} isDisabled={running}>
-        {running ? 'Scanning…' : data.meta ? 'Scan now' : 'Run first scan'}
-      </Button>
-    </Inline>
+    </Stack>
   );
 
   if (!data.meta) {
     return (
+      <Page>
       <Stack space="space.300">
         {header}
         {running ? (
@@ -148,6 +157,7 @@ const App = () => {
         )}
         {data.status?.state === 'failed' && <SectionMessage appearance="error" title="The last scan failed"><Text>{data.status.error}</Text></SectionMessage>}
       </Stack>
+      </Page>
     );
   }
 
@@ -173,10 +183,11 @@ const App = () => {
   const countBy = (check) => data.findings.filter((f) => f.check === check && f.state !== 'dismissed').length;
 
   return (
+    <Page>
     <Stack space="space.300">
       {header}
       <Inline space="space.200" alignBlock="center" shouldWrap>
-        <Text>Last scan {ago(data.meta.finishedAt)} · {data.meta.issues} issues{data.meta.pages != null ? ` · ${data.meta.pages} pages` : ''}</Text>
+        <Text>Last scan {ago(data.meta.finishedAt)}: scanned {data.meta.issues.toLocaleString('en-US')} issues{data.meta.pages != null ? ` and ${data.meta.pages.toLocaleString('en-US')} Confluence pages` : ''}</Text>
         <Lozenge appearance="removed">{bySeverity('high')} high</Lozenge>
         <Lozenge appearance="moved">{bySeverity('medium')} medium</Lozenge>
         <Lozenge>{bySeverity('low')} low</Lozenge>
@@ -253,6 +264,7 @@ const App = () => {
         )}
       </Tabs>
     </Stack>
+    </Page>
   );
 };
 

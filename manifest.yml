@@ -5,6 +5,7 @@ modules:
       resolver:
         function: resolver
       render: native
+      layout: basic
       title: Blindspot
   consumer:
     - key: scan-consumer
