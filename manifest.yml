@@ -1,0 +1,133 @@
+modules:
+  jira:globalPage:
+    - key: blindspot-page
+      resource: main
+      resolver:
+        function: resolver
+      render: native
+      title: Blindspot
+  consumer:
+    - key: scan-consumer
+      queue: blindspot-scan
+      function: scan-worker
+  scheduledTrigger:
+    - key: daily-scan
+      function: scheduled-scan
+      interval: day
+  rovo:agent:
+    - key: blindspot-agent
+      name: Blindspot
+      description: Finds organizational blind spots in Jira and Confluence, such as duplicate work across teams, stalled projects reported on track, hidden cross-team dependencies and work tied to no goal.
+      prompt: |
+        You are Blindspot, an assistant that helps people see problems that fall between teams.
+        Blindspot scans Jira and Confluence and records findings: overlapping work between teams,
+        work reported on track that has stopped moving, cross-team blockers nobody is moving,
+        areas only one person knows, teams spread too thin, active work tied to no goal, and large
+        work with no Confluence page.
+
+        Rules:
+        - Always call an action before answering. Never invent findings, teams or issue keys.
+        - When someone describes work they plan to start, call check-before-starting with a short
+          topic and tell them which existing epics look related and which team owns them.
+        - For "what is at risk" or "blind spots" questions, call get-findings, with a team filter if
+          one is named. For a specific team's overview, call team-snapshot.
+        - Lead with the most severe findings. Cite issue keys as links using the URLs returned.
+        - Suggest one concrete next step per finding, usually who should talk to whom.
+        - Talk about work and teams. Never rank, score or judge individual people.
+        - If an action says the site has not been scanned, tell the user how to run the first scan.
+      conversationStarters:
+        - Is anyone already working on something like this?
+        - What are the biggest blind spots right now?
+        - What is at risk for my team?
+        - Which work is not tied to any goal?
+      actions:
+        - get-findings
+        - check-before-starting
+        - explain-finding
+        - team-snapshot
+  action:
+    - key: get-findings
+      name: Get Blindspot findings
+      function: fn-get-findings
+      actionVerb: GET
+      description: Lists organizational blind spots found by the latest Blindspot scan that the user is allowed to see. Optionally filter by team name, check type (overlap, status, dependency, goal, knowledge, spread, undocumented) or severity (high, medium, low).
+      inputs:
+        team:
+          title: Team
+          type: string
+          required: false
+          description: Team or Jira project name or key to filter by
+        check:
+          title: Check type
+          type: string
+          required: false
+          description: "One of: overlap, status, dependency, goal, knowledge, spread, undocumented"
+        severity:
+          title: Severity
+          type: string
+          required: false
+          description: "high, medium or low"
+    - key: check-before-starting
+      name: Check before starting work
+      function: fn-check-before
+      actionVerb: GET
+      description: Searches open epics across all teams for existing work similar to something the user plans to start, so they can avoid duplicate effort.
+      inputs:
+        topic:
+          title: Topic
+          type: string
+          required: true
+          description: A short description of the work the user plans to start
+    - key: explain-finding
+      name: Explain a finding
+      function: fn-explain-finding
+      actionVerb: GET
+      description: Returns the full evidence and metrics for one Blindspot finding by its id.
+      inputs:
+        findingId:
+          title: Finding id
+          type: string
+          required: true
+          description: The id of a finding returned by get-findings
+    - key: team-snapshot
+      name: Team snapshot
+      function: fn-team-snapshot
+      actionVerb: GET
+      description: Summarizes one team's active epics, recent activity, contributors and open Blindspot findings.
+      inputs:
+        team:
+          title: Team
+          type: string
+          required: true
+          description: Team or Jira project name or key
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: scan-worker
+      handler: index.scanWorker
+      timeoutSeconds: 900
+    - key: scheduled-scan
+      handler: index.scheduledScan
+    - key: fn-get-findings
+      handler: index.getFindingsAction
+    - key: fn-check-before
+      handler: index.checkBeforeStartingAction
+    - key: fn-explain-finding
+      handler: index.explainFindingAction
+    - key: fn-team-snapshot
+      handler: index.teamSnapshotAction
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+permissions:
+  scopes:
+    - read:jira-work
+    - read:jira-user
+    - storage:app
+    - read:page:confluence
+app:
+  runtime:
+    name: nodejs26.x
+    memoryMB: 512
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/6fda76da-073e-497b-b811-6737c1d08426
