@@ -401,6 +401,7 @@ export const runChecks = (snapshot, settings) => {
     epicIndex: ov.index,
     idf: ov.idf || {},
     meta: {
+      goalProject: settings.goalProject,
       projectNames: Object.fromEntries(Object.values(snapshot.projects).map((p) => [p.key, p.name])),
       issues: snapshot.issues.length,
       pages: snapshot.pages ? snapshot.pages.length : null,

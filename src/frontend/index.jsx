@@ -107,6 +107,7 @@ const LeadersPanel = ({ data, teamNames, onCheck }) => {
 
   const open = findings.filter((f) => f.state !== 'dismissed');
   const hotTeams = [...new Set(open.flatMap((f) => f.teams))]
+    .filter((t) => t !== meta.goalProject)
     .map((t) => ({ t, n: open.filter((f) => f.teams.includes(t)).length }))
     .sort((a, b) => b.n - a.n);
 
@@ -124,7 +125,7 @@ const LeadersPanel = ({ data, teamNames, onCheck }) => {
           <>
             <Text>
               {mismatches
-                ? `${mismatches} of ${goals.length} goals are reported on track while the work behind them says otherwise.`
+                ? `${mismatches} of ${goals.length} goals ${mismatches === 1 ? 'is' : 'are'} reported on track while the work behind ${mismatches === 1 ? 'it says' : 'them say'} otherwise.`
                 : `The reported status of all ${goals.length} goals matches the work behind them.`}
             </Text>
             <DynamicTable
@@ -146,7 +147,7 @@ const LeadersPanel = ({ data, teamNames, onCheck }) => {
           </>
         ) : (
           <SectionMessage appearance="information" title="No goals found">
-            <Text>Create a Jira project with the key {data.settingsGoalProject || 'GOAL'}, add one issue per goal and link epics to it to compare reported and actual goal health.</Text>
+            <Text>Create a Jira project with the key {meta.goalProject || 'GOAL'}, add one issue per goal and link epics to it to compare reported and actual goal health.</Text>
           </SectionMessage>
         )}
       </Stack>
@@ -165,7 +166,7 @@ const LeadersPanel = ({ data, teamNames, onCheck }) => {
         <DynamicTable
           head={{ cells: [
             { key: 'team', content: 'Team' },
-            ...Object.keys(checks).map((k) => ({ key: k, content: <Button appearance="link" spacing="none" onClick={() => onCheck({ value: k, label: checks[k] })}>{SHORT_CHECK[k]}</Button> })),
+            ...Object.keys(checks).map((k) => ({ key: k, content: <Button appearance="subtle" spacing="compact" onClick={() => onCheck({ value: k, label: checks[k] })}>{SHORT_CHECK[k]}</Button> })),
             { key: 'total', content: 'Total' },
           ] }}
           rows={hotTeams.map(({ t, n }) => ({
