@@ -244,7 +244,8 @@ const SettingsModal = ({ onClose, onSaved }) => {
         windowDays: form.windowDays,
         maxPages: form.maxPages,
         goalProject: form.goalProject,
-        onTrackLabel: form.onTrackLabel,
+        onTrackLabels: form.onTrackText,
+        atRiskLabels: form.atRiskText,
       });
       onSaved();
     } catch (e) {
@@ -281,9 +282,31 @@ const SettingsModal = ({ onClose, onSaved }) => {
               <Text>One issue per company goal. Link epics to the goal they support.</Text>
             </Stack>
             <Stack space="space.050">
-              <Text>Label that marks work as reported on track</Text>
-              <Textfield value={form.onTrackLabel} onChange={(e) => setForm({ ...form, onTrackLabel: e.target.value })} />
+              <Text>Labels or health-field values that mean on track (comma-separated)</Text>
+              <Textfield value={form.onTrackText} onChange={(e) => setForm({ ...form, onTrackText: e.target.value })} />
             </Stack>
+            <Stack space="space.050">
+              <Text>Labels or health-field values that mean at risk or off track</Text>
+              <Textfield value={form.atRiskText} onChange={(e) => setForm({ ...form, atRiskText: e.target.value })} />
+              <Text>Case, spaces, hyphens and underscores are ignored, so On_Track matches on-track. Without any of these, Blindspot still uses due dates and in-progress status.</Text>
+            </Stack>
+            {signals && (
+              <Stack space="space.100">
+                <Heading size="xsmall">Detected in the last scan</Heading>
+                {signals.recognisedLabels.length + signals.fieldValues.length === 0 && (
+                  <Text>No health labels or health fields found on epics or goals.</Text>
+                )}
+                {signals.recognisedLabels.map((r) => (
+                  <Text key={`l-${r.label}`}>{`Label "${r.label}" on ${r.count} items: ${r.meaning === 'onTrack' ? 'on track' : 'at risk'}`}</Text>
+                ))}
+                {signals.fieldValues.map((r) => (
+                  <Text key={`f-${r.field}-${r.value}`}>{`${r.field} = "${r.value}" on ${r.count} items: ${r.meaning === 'onTrack' ? 'on track' : r.meaning === 'atRisk' ? 'at risk' : 'not recognised'}`}</Text>
+                ))}
+                {signals.otherLabels.length > 0 && (
+                  <Text>{`Other labels on epics, not used for health: ${signals.otherLabels.map((r) => r.label).join(', ')}. Add any that mean on track or at risk above.`}</Text>
+                )}
+              </Stack>
+            )}
             {error && <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage>}
           </Stack>
         )}
@@ -369,6 +392,11 @@ const App = () => {
       </Inline>
       <Text>Problems that fall between teams, found in your Jira and Confluence activity.</Text>
       {notice && <SectionMessage appearance="success"><Text>{notice}</Text></SectionMessage>}
+      {data.reviewSuggested && !notice && (
+        <SectionMessage appearance="information" title="Check how your teams report status">
+          <Text>Blindspot works without setup. It also looked for health labels and fields your teams use to say work is on track or at risk. Review them in Scan settings to sharpen the status checks.</Text>
+        </SectionMessage>
+      )}
       <ModalTransition>
         {settingsOpen && (
           <SettingsModal

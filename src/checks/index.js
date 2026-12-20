@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { buildVectors, cosine, sharedTerms, surface, topTerms } from '../lib/text';
+import { detectSignals, normalize } from '../lib/health';
 
 const DAY = 86400000;
 const SEVERITY_RANK = { high: 0, medium: 1, low: 2 };
@@ -110,11 +111,12 @@ const singlePoint = (ctx) => {
     a.issues.push(issue);
     a.people.set(issue.assignee.id, issue.assignee);
   };
-  const ignore = new Set([s.onTrackLabel]);
+  // Health labels say how work is going, not what area it belongs to.
+  const ignore = new Set([...s.onTrackLabels, ...s.atRiskLabels].map(normalize));
   for (const i of ctx.workIssues) {
     if (i.isEpic || !i.assignee) continue;
     for (const c of i.components) addTo(`c:${i.project}:${c}`, `the ${c} component`, i.project, i);
-    for (const l of i.labels) if (!ignore.has(l)) addTo(`l:${l}`, `"${l}" work`, i.project, i);
+    for (const l of i.labels) if (!ignore.has(normalize(l))) addTo(`l:${l}`, `"${l}" work`, i.project, i);
     if (i.parent && ctx.byKey.get(i.parent)?.isEpic) {
       addTo(`e:${i.parent}`, `${i.parent} "${ctx.byKey.get(i.parent).summary}"`, i.project, i);
     }
@@ -202,7 +204,12 @@ const noGoal = (ctx) => {
   return out;
 };
 
-// 5. Status vs. reality: reported on track, but the work has stopped moving.
+// 5. Status vs. reality: what is reported (health, a due date, "in progress") against
+// whether the work under it is actually moving. Three tiers, strongest first:
+//   1. reported on track (label or health field) but stalled -> high
+//   2. a due date ahead (within 30 days) but stalled         -> high within 14 days, else medium
+//   3. simply "in progress" but nothing under it is moving   -> medium
+// Past-due work is reported separately. Work reported at risk is never a mismatch.
 const statusReality = (ctx) => {
   const { settings: s, now } = ctx;
   const out = [];
@@ -211,60 +218,72 @@ const statusReality = (ctx) => {
   const flaggedEpics = new Set();
 
   const assess = (item, work) => {
-    const onTrack = item.labels.includes(s.onTrackLabel);
+    if (item.health === 'atRisk') return null;
     const open = work.filter((w) => !isDone(w));
     const stalled = open.filter((w) => days(now, w.movedAt) >= s.statusStallDays);
     const share = open.length ? stalled.length / open.length : 0;
-    const overdue = item.due && item.due < now;
-    // Ignore abandoned work: nothing on it or under it changed within the scan window.
     const lastTouch = Math.max(item.updatedAt, ...work.map((w) => w.updatedAt));
-    if (lastTouch < now - s.abandonedDays * DAY) return null;
-    if (onTrack && open.length >= 3 && share >= s.statusStallShare) return { kind: 'stalled', open, stalled, share, overdue };
-    if (overdue && open.length) return { kind: 'overdue', open, onTrack };
+    if (lastTouch < now - s.abandonedDays * DAY) return null; // abandoned, not hidden
+    const base = { open, stalled, share };
+    if (item.due && item.due < now && open.length) return { ...base, kind: 'overdue' };
+    if (open.length < 3) return null;
+    if (item.health === 'onTrack' && share >= s.statusStallShare) return { ...base, kind: 'reported' };
+    const dueIn = item.due ? Math.ceil((item.due - now) / DAY) : null;
+    if (dueIn != null && dueIn <= 30 && share >= s.statusStallShare) return { ...base, kind: 'due', dueIn };
+    if (item.statusCategory === 'indeterminate' && share >= 0.6) return { ...base, kind: 'inProgress' };
     return null;
   };
+
+  const stalledLine = (r) => `${r.stalled.length} of its ${r.open.length} open issues have not changed status in ${s.statusStallDays} days or more.`;
 
   for (const epic of ctx.workIssues.filter((i) => i.isEpic && !isDone(i))) {
     const r = assess(epic, ctx.children.get(epic.key) || []);
     if (!r) continue;
     flaggedEpics.add(epic.key);
     const goal = goalOf(epic);
-    const goalNote = goal ? ` It supports the goal "${goal.summary}" (${goal.key}), which is also reported on track.` : '';
-    out.push(r.kind === 'stalled' ? {
+    const goalNote = goal
+      ? ` It supports the goal "${goal.summary}" (${goal.key})${goal.health === 'onTrack' ? ', which is also reported on track' : ''}.`
+      : '';
+    const common = {
       check: 'statusReality',
-      severity: 'high',
-      title: `"${epic.summary}" is reported on track, but ${pct(r.share)} of its open work hasn't moved in ${s.statusStallDays}+ days`,
-      explanation: `${epic.key} is labelled "${s.onTrackLabel}". ${r.stalled.length} of its ${r.open.length} open issues have not changed status in ${s.statusStallDays} days or more${r.overdue ? ', and its due date has passed' : ''}.${goalNote}`,
       teams: [epic.project, ...(goal ? [goal.project] : [])],
       owner: epic.assignee || ctx.lead(epic.project),
-      evidence: [epic.key, ...(goal ? [goal.key] : []), ...r.stalled.slice(0, 8).map((w) => w.key)],
-      metrics: { open: r.open.length, stalled: r.stalled.length },
-    } : {
-      check: 'statusReality',
-      severity: r.onTrack || goal ? 'high' : 'medium',
-      title: `"${epic.summary}" is ${days(now, epic.due)} days past its due date with ${r.open.length} issues still open`,
-      explanation: `${epic.key} was due ${days(now, epic.due)} days ago and is still "${epic.status}". Nobody has updated the date or the plan.${goalNote}`,
-      teams: [epic.project],
-      owner: epic.assignee || ctx.lead(epic.project),
-      evidence: [epic.key, ...r.open.slice(0, 8).map((w) => w.key)],
-      metrics: { overdueDays: days(now, epic.due), open: r.open.length },
-    });
+      evidence: [epic.key, ...(goal ? [goal.key] : []), ...(r.kind === 'overdue' ? r.open : r.stalled).slice(0, 8).map((w) => w.key)],
+      metrics: { open: r.open.length, stalled: r.stalled.length, kind: r.kind },
+    };
+    if (r.kind === 'reported') {
+      out.push({ ...common, severity: 'high',
+        title: `"${epic.summary}" is reported on track, but ${pct(r.share)} of its open work hasn't moved in ${s.statusStallDays}+ days`,
+        explanation: `${epic.key} is marked on track (${epic.healthVia}). ${stalledLine(r)}${goalNote}` });
+    } else if (r.kind === 'due') {
+      out.push({ ...common, severity: r.dueIn <= 14 ? 'high' : 'medium',
+        title: `"${epic.summary}" is due in ${r.dueIn} days, but ${pct(r.share)} of its open work hasn't moved in ${s.statusStallDays}+ days`,
+        explanation: `${epic.key} is due on ${new Date(epic.due).toISOString().slice(0, 10)}. ${stalledLine(r)} At this pace the date looks unlikely.${goalNote}` });
+    } else if (r.kind === 'inProgress') {
+      out.push({ ...common, severity: 'medium',
+        title: `"${epic.summary}" is in progress, but ${pct(r.share)} of its open work hasn't moved in ${s.statusStallDays}+ days`,
+        explanation: `${epic.key} is "${epic.status}". ${stalledLine(r)} It may be quietly paused while still counted as active.${goalNote}` });
+    } else {
+      out.push({ ...common, severity: epic.health === 'onTrack' || goal ? 'high' : 'medium',
+        title: `"${epic.summary}" is ${days(now, epic.due)} days past its due date with ${r.open.length} issues still open`,
+        explanation: `${epic.key} was due ${days(now, epic.due)} days ago and is still "${epic.status}". Nobody has updated the date or the plan.${goalNote}` });
+    }
   }
 
-  for (const goal of ctx.goals.filter((g) => !isDone(g))) {
+  for (const goal of ctx.goals.filter((g) => !isDone(g) && g.health === 'onTrack')) {
     const epics = goalEpics(goal);
     if (epics.some((e) => flaggedEpics.has(e.key))) continue;
     const r = assess(goal, epics.flatMap((e) => ctx.children.get(e.key) || []));
-    if (!r || r.kind !== 'stalled') continue;
+    if (!r || r.kind !== 'reported') continue;
     out.push({
       check: 'statusReality',
       severity: 'high',
       title: `Goal "${goal.summary}" is reported on track, but ${pct(r.share)} of the work behind it hasn't moved in ${s.statusStallDays}+ days`,
-      explanation: `${r.stalled.length} of ${r.open.length} open issues under the epics linked to ${goal.key} have not changed status in ${s.statusStallDays} days or more.`,
+      explanation: `${goal.key} is marked on track (${goal.healthVia}). ${r.stalled.length} of ${r.open.length} open issues under its linked epics have not changed status in ${s.statusStallDays} days or more.`,
       teams: [goal.project, ...new Set(epics.map((e) => e.project))],
       owner: goal.assignee || ctx.lead(goal.project),
       evidence: [goal.key, ...r.stalled.slice(0, 8).map((w) => w.key)],
-      metrics: { open: r.open.length, stalled: r.stalled.length },
+      metrics: { open: r.open.length, stalled: r.stalled.length, kind: 'reported' },
     });
   }
   return out;
@@ -360,7 +379,7 @@ const leadersView = (ctx, findings) => {
     return {
       key: g.key,
       summary: g.summary,
-      reported: g.labels.includes(s.onTrackLabel) ? 'On track' : g.status,
+      reported: g.health === 'onTrack' ? 'On track' : g.health === 'atRisk' ? 'At risk' : g.status,
       actual,
       epics: epics.map((e) => e.key),
       teams: [...new Set(epics.map((e) => e.project))],
@@ -437,6 +456,11 @@ export const runChecks = (snapshot, settings) => {
     idf: ov.idf || {},
     meta: {
       goalProject: settings.goalProject,
+      healthSignals: detectSignals(
+        ctx.issues.filter((i) => i.isEpic || ctx.goalKeys.has(i.key)),
+        settings,
+        Object.fromEntries((snapshot.healthFields || []).map((f) => [f.id, f.name])),
+      ),
       windowDays: settings.windowDays,
       maxPages: settings.maxPages,
       projectNames: Object.fromEntries(Object.values(snapshot.projects).map((p) => [p.key, p.name])),

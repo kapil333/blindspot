@@ -52,12 +52,19 @@ export const teamsForPeople = async (accountIds) => {
   return result;
 };
 
-// Adds `realTeams` to each finding: the Atlassian Teams of the people involved,
-// most represented first. Findings without people or teams are left unchanged.
-export const withRealTeams = async (findings) => {
+// Words too generic to tie a team to a project ("Platform Dev" vs "Mobile Dev").
+const GENERIC = new Set(['dev', 'development', 'team', 'teams', 'squad', 'group', 'the', 'and', 'all', 'core', 'services', 'service', 'ops']);
+const words = (text) => (text || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !GENERIC.has(w));
+
+// Adds `realTeams` to each finding: the Atlassian Teams most specific to the people
+// involved. Teams that contain almost everyone (like "All Engineering") appear on
+// most findings and say little, so they are down-weighted; teams named like one of
+// the finding's projects are boosted. Findings without a specific team are unchanged.
+export const withRealTeams = async (findings, projectNames = {}) => {
   try {
     const teamsOf = await teamsForPeople(findings.flatMap((f) => f.people || []));
-    return findings.map((f) => {
+
+    const perFinding = findings.map((f) => {
       const counts = new Map();
       for (const person of f.people || []) {
         for (const t of teamsOf[person] || []) {
@@ -66,7 +73,25 @@ export const withRealTeams = async (findings) => {
           counts.set(t.id, entry);
         }
       }
-      const realTeams = [...counts.values()].sort((a, b) => b.people - a.people).slice(0, 4);
+      return counts;
+    });
+
+    const findingsWithTeam = new Map();
+    for (const counts of perFinding) for (const id of counts.keys()) findingsWithTeam.set(id, (findingsWithTeam.get(id) || 0) + 1);
+    const n = findings.length;
+
+    return findings.map((f, i) => {
+      const projectWords = new Set(f.teams.flatMap((k) => words(projectNames[k] || k)));
+      const scored = [...perFinding[i].values()].map((t) => {
+        const specificity = Math.log((n + 1) / findingsWithTeam.get(t.id));
+        const nameMatch = words(t.name).some((w) => projectWords.has(w)) ? 2 : 0;
+        return { ...t, score: t.people * specificity + nameMatch };
+      });
+      const realTeams = scored
+        .filter((t) => t.score >= 0.5)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 3)
+        .map(({ score, ...t }) => t);
       return realTeams.length ? { ...f, realTeams } : f;
     });
   } catch (e) {

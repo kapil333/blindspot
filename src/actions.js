@@ -19,7 +19,7 @@ const loadVisibleFindings = async () => {
   const [all, states, teams] = await Promise.all([getChunked('findings'), getFindingStates(), kvs.get('teams')]);
   const names = Object.fromEntries((teams || []).map((t) => [t.key, t.name]));
   const visible = (await filterVisible(all)).filter((f) => states[f.id]?.state !== 'dismissed');
-  return { meta, names, findings: await withRealTeams(visible) };
+  return { meta, names, findings: await withRealTeams(visible, meta.projectNames) };
 };
 
 const describe = (f, names, baseUrl) => ({

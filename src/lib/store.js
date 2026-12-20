@@ -1,4 +1,5 @@
 import { kvs, WhereConditions } from '@forge/kvs';
+import { DEFAULT_AT_RISK, DEFAULT_ON_TRACK } from './health';
 
 // Forge KVS values are size-limited, so large arrays are split across keys:
 // `<prefix>:meta` holds the chunk count and `<prefix>:<n>` holds each chunk.
@@ -32,7 +33,8 @@ export const DEFAULT_SETTINGS = {
   // Work with no activity for this long is treated as abandoned, whatever the scan window.
   abandonedDays: 90,
   goalProject: 'GOAL',
-  onTrackLabel: 'on-track',
+  onTrackLabels: DEFAULT_ON_TRACK,
+  atRiskLabels: DEFAULT_AT_RISK,
   thinWindowDays: 14,
   thinMinEpics: 4,
   thinEpicsPerPerson: 0.8,
@@ -67,16 +69,27 @@ export const saveSettings = async (input) => {
     if (!/^[A-Z][A-Z0-9_]{1,9}$/.test(key)) throw new Error('Goals project key must look like a Jira project key, e.g. GOAL');
     next.goalProject = key;
   }
-  if (input.onTrackLabel != null) {
-    const label = String(input.onTrackLabel).trim();
-    if (!/^[^\s]{1,50}$/.test(label)) throw new Error('The on-track label must be a single Jira label without spaces');
-    next.onTrackLabel = label;
+  for (const key of ['onTrackLabels', 'atRiskLabels']) {
+    if (input[key] != null) {
+      const list = (Array.isArray(input[key]) ? input[key] : String(input[key]).split(','))
+        .map((l) => String(l).trim()).filter(Boolean);
+      if (list.length > 40 || list.some((l) => l.length > 50)) throw new Error('Use up to 40 labels, each under 50 characters');
+      next[key] = [...new Set(list)];
+    }
   }
+  next.reviewed = true;
   await kvs.set('settings', next);
   return next;
 };
 
-export const getSettings = async () => ({ ...DEFAULT_SETTINGS, ...((await kvs.get('settings')) || {}) });
+export const getSettings = async () => {
+  const stored = (await kvs.get('settings')) || {};
+  const settings = { ...DEFAULT_SETTINGS, ...stored };
+  // Earlier versions stored a single on-track label.
+  if (stored.onTrackLabel && !stored.onTrackLabels) settings.onTrackLabels = [...new Set([stored.onTrackLabel, ...DEFAULT_ON_TRACK])];
+  delete settings.onTrackLabel;
+  return settings;
+};
 
 export const getStatus = async () => (await kvs.get('scan:status')) || { state: 'never' };
 export const setStatus = (status) => kvs.set('scan:status', { ...status, at: Date.now() });

@@ -1,9 +1,10 @@
 import { runChecks } from '../src/checks';
 import { DEFAULT_SETTINGS } from '../src/lib/store';
 const snap = JSON.parse(require('fs').readFileSync('/tmp/blindspot-snapshot.json', 'utf8'));
-for (const [label, settings] of [['WITH goals', DEFAULT_SETTINGS], ['NO goals', { ...DEFAULT_SETTINGS, goalProject: 'NOPE' }]]) {
-  const r = runChecks(snap, settings);
-  const by = (s) => r.findings.filter((f) => f.severity === s).length;
-  console.log(`\n== ${label}: ${r.findings.length} findings (high ${by('high')}, medium ${by('medium')}) counts ${JSON.stringify(r.meta.counts)}`);
-  for (const f of r.findings.filter((f) => ['high'].includes(f.severity) || f.check === 'noGoal')) console.log(`  [${f.severity}] ${f.check}: ${f.title}`);
+// Simulate a site where nobody labels health: drop health signals from every issue.
+const unlabelled = { ...snap, issues: snap.issues.map((i) => ({ ...i, health: null, healthVia: null })) };
+for (const [label, data] of [['WITH health labels', snap], ['NO health labels', unlabelled]]) {
+  const r = runChecks(data, DEFAULT_SETTINGS);
+  console.log(`\n== ${label}`);
+  for (const f of r.findings.filter((f) => f.check === 'statusReality')) console.log(`  [${f.severity}] ${f.title}\n      ${f.explanation}`);
 }

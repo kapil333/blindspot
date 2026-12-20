@@ -33,7 +33,7 @@ Blindspot is a Forge app for Jira and Confluence. It scans recent work across ev
 2. Seven pure check functions turn that snapshot into findings, stored in Forge storage.
 3. The page and the Rovo actions read findings through a permission filter that asks Jira, as the current user, which evidence issues they can see.
 
-Goals come from a Jira project with the key `GOAL` (one issue per goal, epics linked to it). Labelling an epic or goal `on-track` marks it as reported on track.
+Nothing needs configuring. Goals are optional: they come from a Jira project with the key `GOAL` (one issue per goal, epics linked to it), and every other check works without them. Reported health is read from labels such as `on-track`, `green` or `at-risk`, or from a custom field named like "Health" or "RAG"; without any of these, Blindspot falls back to due dates and in-progress status. Workflow stage names don't matter: Blindspot uses Jira's status categories and each issue's full status history.
 
 ## Development
 

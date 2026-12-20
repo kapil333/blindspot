@@ -1,5 +1,6 @@
 import api, { route } from '@forge/api';
 import { adfToText } from './text';
+import { HEALTH_FIELD_NAME, healthOf } from './health';
 
 const DAY = 86400000;
 const FIELDS = [
@@ -17,14 +18,14 @@ const jira = async (path, options) => {
   return res.json();
 };
 
-const searchAll = async (jql, limit) => {
+const searchAll = async (jql, limit, extraFields = []) => {
   const issues = [];
   let nextPageToken;
   do {
     const page = await jira(route`/rest/api/3/search/jql`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ jql, fields: FIELDS, properties: [DEMO_PROPERTY], maxResults: 100, nextPageToken }),
+      body: JSON.stringify({ jql, fields: [...FIELDS, ...extraFields], properties: [DEMO_PROPERTY], maxResults: 100, nextPageToken }),
     });
     issues.push(...(page.issues || []));
     nextPageToken = page.nextPageToken;
@@ -32,8 +33,19 @@ const searchAll = async (jql, limit) => {
   return issues.slice(0, limit);
 };
 
-const toIssue = (raw, now) => {
+const fieldValue = (v) => {
+  if (v == null) return null;
+  if (typeof v === 'string') return v;
+  return v.value || v.name || null;
+};
+
+const toIssue = (raw, now, healthFieldIds, settings) => {
   const f = raw.fields;
+  const healthFields = {};
+  for (const id of healthFieldIds) {
+    const value = fieldValue(f[id]);
+    if (value) healthFields[id] = value;
+  }
   const demo = raw.properties?.[DEMO_PROPERTY];
   const updatedAt = demo?.updatedDaysAgo != null ? now - demo.updatedDaysAgo * DAY : Date.parse(f.updated);
   const movedAt = demo?.movedDaysAgo != null
@@ -45,6 +57,8 @@ const toIssue = (raw, now) => {
     key: (l.outwardIssue || l.inwardIssue)?.key,
   })).filter((l) => l.key);
   return {
+    id: raw.id,
+    hasDemoAge: demo?.movedDaysAgo != null,
     key: raw.key,
     project: f.project?.key,
     type: f.issuetype?.name,
@@ -60,6 +74,11 @@ const toIssue = (raw, now) => {
     movedAt,
     due: f.duedate ? Date.parse(f.duedate) : null,
     labels: f.labels || [],
+    healthFields,
+    ...(() => {
+      const h = healthOf(f.labels || [], Object.values(healthFields), settings);
+      return { health: h.state, healthVia: h.via ? `${h.via.kind === 'label' ? 'label' : 'health field'} "${h.via.v}"` : null };
+    })(),
     components: (f.components || []).map((c) => c.name),
     links,
   };
@@ -110,20 +129,64 @@ const fetchPages = async (limit) => {
   return pages;
 };
 
+// The last time each open issue's status or labels changed. Jira's own
+// "statuscategorychangedate" misses moves within a category (In Progress ->
+// Dev Done -> Peer Review are all "in progress"), which would make active work
+// look stalled. The changelog sees every status change.
+const fetchLastMoves = async (issues) => {
+  const lastMove = new Map();
+  for (let i = 0; i < issues.length; i += 1000) {
+    const ids = issues.slice(i, i + 1000).map((x) => x.id);
+    let nextPageToken;
+    do {
+      const page = await jira(route`/rest/api/3/changelog/bulkfetch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ issueIdsOrKeys: ids, fieldIds: ['status', 'labels'], maxResults: 1000, nextPageToken }),
+      });
+      for (const log of page.issueChangeLogs || []) {
+        for (const h of log.changeHistories || []) {
+          const at = typeof h.created === 'number' ? h.created : Date.parse(h.created);
+          if (at > (lastMove.get(log.issueId) || 0)) lastMove.set(log.issueId, at);
+        }
+      }
+      nextPageToken = page.nextPageToken;
+    } while (nextPageToken);
+  }
+  return lastMove;
+};
+
 const chunk = (arr, n) => Array.from({ length: Math.ceil(arr.length / n) }, (_, i) => arr.slice(i * n, (i + 1) * n));
+
+// Select-style custom fields whose names suggest they record health, e.g. "RAG Status".
+const fetchHealthFields = async () => {
+  try {
+    const fields = await jira(route`/rest/api/3/field`);
+    return fields
+      .filter((f) => f.custom && HEALTH_FIELD_NAME.test(f.name) && ['option', 'string'].includes(f.schema?.type))
+      .slice(0, 5)
+      .map((f) => ({ id: f.id, name: f.name }));
+  } catch (e) {
+    console.warn('Field list unavailable', e.message);
+    return [];
+  }
+};
 
 export const collect = async (settings) => {
   const now = Date.now();
-  const [projects, serverInfo] = await Promise.all([
+  const [projects, serverInfo, healthFields] = await Promise.all([
     fetchProjects(),
     jira(route`/rest/api/3/serverInfo`),
+    fetchHealthFields(),
   ]);
+  const healthFieldIds = healthFields.map((f) => f.id);
+  const searchAll2 = (jql, limit) => searchAll(jql, limit, healthFieldIds);
 
   const byKey = new Map();
-  const add = (raws) => raws.forEach((r) => { if (!byKey.has(r.key)) byKey.set(r.key, toIssue(r, now)); });
+  const add = (raws) => raws.forEach((r) => { if (!byKey.has(r.key)) byKey.set(r.key, toIssue(r, now, healthFieldIds, settings)); });
 
   // 1. Recent work, plus every open epic regardless of age.
-  add(await searchAll(
+  add(await searchAll2(
     `updated >= -${settings.windowDays}d OR (issuetype = Epic AND statusCategory != Done) ORDER BY updated DESC`,
     settings.maxIssues,
   ));
@@ -131,12 +194,12 @@ export const collect = async (settings) => {
   // 2. Children of open epics, including stalled ones that fell out of the window.
   const openEpics = [...byKey.values()].filter((i) => i.isEpic && i.statusCategory !== 'done').map((i) => i.key);
   for (const keys of chunk(openEpics, 40)) {
-    add(await searchAll(`parent in (${keys.join(',')})`, settings.maxIssues));
+    add(await searchAll2(`parent in (${keys.join(',')})`, settings.maxIssues));
   }
 
   // 3. Goals, from the goals project when it exists.
   if (projects[settings.goalProject]) {
-    add(await searchAll(`project = "${settings.goalProject}"`, 500));
+    add(await searchAll2(`project = "${settings.goalProject}"`, 500));
   }
 
   // 4. Issues on the far side of "blocks" links, which are often stalled.
@@ -146,10 +209,22 @@ export const collect = async (settings) => {
   }
   for (const keys of chunk([...missing], 50)) {
     try {
-      add(await searchAll(`key in (${keys.join(',')})`, 100));
+      add(await searchAll2(`key in (${keys.join(',')})`, 100));
     } catch (e) {
       console.warn('Could not load linked issues', e.message);
     }
+  }
+
+  // 5. Exact last movement for open work, so moves within "in progress" count.
+  const open = [...byKey.values()].filter((i) => i.statusCategory !== 'done' && !i.hasDemoAge && i.id);
+  try {
+    const lastMove = await fetchLastMoves(open.slice(0, 5000));
+    for (const i of open) {
+      const at = lastMove.get(i.id);
+      if (at && at > i.movedAt) i.movedAt = at;
+    }
+  } catch (e) {
+    console.warn('Changelog unavailable, using status category dates', e.message);
   }
 
   const pages = await fetchPages(settings.maxPages);
@@ -158,6 +233,7 @@ export const collect = async (settings) => {
     baseUrl: serverInfo.baseUrl,
     projects,
     issues: [...byKey.values()],
+    healthFields,
     pages,
   };
 };

@@ -19,15 +19,19 @@ resolver.define('getOverview', async () => {
 
   const [all, states] = await Promise.all([getChunked('findings'), getFindingStates()]);
   const visible = await filterVisible(all);
-  const findings = (await withRealTeams(visible))
+  const findings = (await withRealTeams(visible, meta.projectNames))
     .map((f) => ({ ...f, state: states[f.id]?.state || 'new', stateBy: states[f.id]?.by }));
 
   // Portfolio data is computed by the app across all projects, so only Jira admins see it.
   const [leaders, history] = isLeader ? await Promise.all([kvs.get('leaders'), kvs.get('history')]) : [null, null];
 
+  // After the first scan, admins get a one-time prompt to review detected health signals.
+  const reviewSuggested = isLeader && !(await getSettings()).reviewed && Boolean(meta.healthSignals);
+
   return {
     status,
     meta,
+    reviewSuggested,
     leaders,
     history: history || [],
     checks: CHECKS,
@@ -38,7 +42,11 @@ resolver.define('getOverview', async () => {
   };
 });
 
-resolver.define('getSettings', async () => ({ settings: await getSettings(), options: SETTING_OPTIONS }));
+resolver.define('getSettings', async () => ({
+  settings: await getSettings(),
+  options: SETTING_OPTIONS,
+  signals: (await kvs.get('scan:meta'))?.healthSignals || null,
+}));
 
 resolver.define('saveSettings', async ({ payload }) => {
   // Settings change the scan for everyone, so only Jira admins may save them.
