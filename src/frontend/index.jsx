@@ -108,7 +108,10 @@ const App = () => {
     setData((d) => ({ ...d, findings: d.findings.map((f) => (f.id === id ? { ...f, state } : f)) }));
   };
 
-  const teamNames = useMemo(() => Object.fromEntries((data?.teams || []).map((t) => [t.key, t.name])), [data]);
+  const teamNames = useMemo(() => ({
+    ...(data?.meta?.projectNames || {}),
+    ...Object.fromEntries((data?.teams || []).map((t) => [t.key, t.name])),
+  }), [data]);
 
   const filtered = useMemo(() => (data?.findings || [])
     .filter((f) => !checkFilter || f.check === checkFilter.value)
@@ -124,10 +127,7 @@ const App = () => {
   const running = data.status?.state === 'running';
   const header = (
     <Inline spread="space-between" alignBlock="center">
-      <Stack space="space.050">
-        <Heading size="large">Blindspot</Heading>
-        <Text>Problems that fall between teams, found in your Jira and Confluence activity.</Text>
-      </Stack>
+      <Text>Problems that fall between teams, found in your Jira and Confluence activity.</Text>
       <Button appearance="primary" onClick={runScan} isDisabled={running}>
         {running ? 'Scanning…' : data.meta ? 'Scan now' : 'Run first scan'}
       </Button>

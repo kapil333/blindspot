@@ -22,12 +22,20 @@ const stem = (w) => w
   .replace(/(ing|ed|es)$/, '')
   .replace(/s$/, '');
 
+// The first original word seen for each stem, so explanations can show real words.
+const surfaceForms = new Map();
+export const surface = (term) => surfaceForms.get(term) || term;
+
 export const tokenize = (text) => (text || '')
   .toLowerCase()
   .replace(/https?:\/\/\S+/g, ' ')
   .split(/[^a-z0-9]+/)
   .filter((w) => w.length > 2 && !STOP.has(w) && !/^\d+$/.test(w))
-  .map(stem)
+  .map((w) => {
+    const t = stem(w);
+    if (!surfaceForms.has(t) || w.length < surfaceForms.get(t).length) surfaceForms.set(t, w);
+    return t;
+  })
   .filter((w) => w.length > 2 && !STOP.has(w));
 
 // Builds TF-IDF vectors for a list of { id, text } documents.

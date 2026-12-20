@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { buildVectors, cosine, sharedTerms, topTerms } from '../lib/text';
+import { buildVectors, cosine, sharedTerms, surface, topTerms } from '../lib/text';
 
 const DAY = 86400000;
 const SEVERITY_RANK = { high: 0, medium: 1, low: 2 };
@@ -130,7 +130,7 @@ const singlePoint = (ctx) => {
     const open = a.issues.filter((i) => !isDone(i)).length;
     out.push({
       check: 'singlePoint',
-      severity: open >= 3 ? 'high' : 'medium',
+      severity: open >= 3 ? 'medium' : 'low',
       title: `Only ${person.name} has worked on ${a.label}`,
       explanation: `All ${a.issues.length} issues in ${a.label} were handled by one person, and ${open} are still open. If ${person.name} is away, nobody else has context on this area.`,
       teams: [a.team],
@@ -163,7 +163,7 @@ const noGoal = (ctx) => {
     const share = [...t.unlinked.values()].reduce((a, b) => a + b, 0) / t.total;
     out.push({
       check: 'noGoal',
-      severity: share >= 0.3 ? 'high' : share >= 0.1 ? 'medium' : 'low',
+      severity: share >= 0.5 ? 'high' : share >= 0.2 ? 'medium' : 'low',
       title: `${pct(share)} of ${ctx.teamName(team)}'s recent work is tied to no goal`,
       explanation: `${t.unlinked.size} active ${t.unlinked.size === 1 ? 'epic is' : 'epics are'} not linked to any company goal. Either the work supports a goal that should be linked, or it is effort spent outside the company's stated priorities.`,
       teams: [team],
@@ -179,45 +179,66 @@ const noGoal = (ctx) => {
 const statusReality = (ctx) => {
   const { settings: s, now } = ctx;
   const out = [];
-  const candidates = ctx.issues.filter((i) => (i.isEpic || ctx.goalKeys.has(i.key)) && !isDone(i));
-  for (const item of candidates) {
+  const goalOf = (epic) => ctx.goals.find((g) => epic.parent === g.key || epic.links.some((l) => l.key === g.key));
+  const goalEpics = (goal) => ctx.workIssues.filter((e) => e.isEpic && (e.parent === goal.key || e.links.some((l) => l.key === goal.key)));
+  const flaggedEpics = new Set();
+
+  const assess = (item, work) => {
     const onTrack = item.labels.includes(s.onTrackLabel);
-    let work = ctx.children.get(item.key) || [];
-    if (ctx.goalKeys.has(item.key)) {
-      const epics = ctx.workIssues.filter((e) => e.isEpic && (e.parent === item.key || e.links.some((l) => l.key === item.key)));
-      work = epics.flatMap((e) => ctx.children.get(e.key) || []);
-    }
     const open = work.filter((w) => !isDone(w));
     const stalled = open.filter((w) => days(now, w.movedAt) >= s.statusStallDays);
     const share = open.length ? stalled.length / open.length : 0;
     const overdue = item.due && item.due < now;
-    const team = item.project;
     // Ignore abandoned work: nothing on it or under it changed within the scan window.
     const lastTouch = Math.max(item.updatedAt, ...work.map((w) => w.updatedAt));
-    if (lastTouch < now - s.windowDays * DAY) continue;
-    if (onTrack && open.length >= 3 && share >= s.statusStallShare) {
-      out.push({
-        check: 'statusReality',
-        severity: 'high',
-        title: `"${item.summary}" is reported on track, but ${pct(share)} of its open work hasn't moved in ${s.statusStallDays}+ days`,
-        explanation: `${item.key} is labelled "${s.onTrackLabel}". ${stalled.length} of its ${open.length} open issues have not changed status in ${s.statusStallDays} days or more${overdue ? ', and its due date has passed' : ''}. The reported status no longer matches the work.`,
-        teams: [team],
-        owner: item.assignee || ctx.lead(team),
-        evidence: [item.key, ...stalled.slice(0, 8).map((w) => w.key)],
-        metrics: { open: open.length, stalled: stalled.length },
-      });
-    } else if (overdue && open.length) {
-      out.push({
-        check: 'statusReality',
-        severity: onTrack ? 'high' : 'medium',
-        title: `"${item.summary}" is ${days(now, item.due)} days past its due date with ${open.length} issues still open`,
-        explanation: `${item.key} was due ${days(now, item.due)} days ago and is still "${item.status}". Nobody has updated the date or the plan.`,
-        teams: [team],
-        owner: item.assignee || ctx.lead(team),
-        evidence: [item.key, ...open.slice(0, 8).map((w) => w.key)],
-        metrics: { overdueDays: days(now, item.due), open: open.length },
-      });
-    }
+    if (lastTouch < now - s.windowDays * DAY) return null;
+    if (onTrack && open.length >= 3 && share >= s.statusStallShare) return { kind: 'stalled', open, stalled, share, overdue };
+    if (overdue && open.length) return { kind: 'overdue', open, onTrack };
+    return null;
+  };
+
+  for (const epic of ctx.workIssues.filter((i) => i.isEpic && !isDone(i))) {
+    const r = assess(epic, ctx.children.get(epic.key) || []);
+    if (!r) continue;
+    flaggedEpics.add(epic.key);
+    const goal = goalOf(epic);
+    const goalNote = goal ? ` It supports the goal "${goal.summary}" (${goal.key}), which is also reported on track.` : '';
+    out.push(r.kind === 'stalled' ? {
+      check: 'statusReality',
+      severity: 'high',
+      title: `"${epic.summary}" is reported on track, but ${pct(r.share)} of its open work hasn't moved in ${s.statusStallDays}+ days`,
+      explanation: `${epic.key} is labelled "${s.onTrackLabel}". ${r.stalled.length} of its ${r.open.length} open issues have not changed status in ${s.statusStallDays} days or more${r.overdue ? ', and its due date has passed' : ''}.${goalNote}`,
+      teams: [epic.project, ...(goal ? [goal.project] : [])],
+      owner: epic.assignee || ctx.lead(epic.project),
+      evidence: [epic.key, ...(goal ? [goal.key] : []), ...r.stalled.slice(0, 8).map((w) => w.key)],
+      metrics: { open: r.open.length, stalled: r.stalled.length },
+    } : {
+      check: 'statusReality',
+      severity: r.onTrack || goal ? 'high' : 'medium',
+      title: `"${epic.summary}" is ${days(now, epic.due)} days past its due date with ${r.open.length} issues still open`,
+      explanation: `${epic.key} was due ${days(now, epic.due)} days ago and is still "${epic.status}". Nobody has updated the date or the plan.${goalNote}`,
+      teams: [epic.project],
+      owner: epic.assignee || ctx.lead(epic.project),
+      evidence: [epic.key, ...r.open.slice(0, 8).map((w) => w.key)],
+      metrics: { overdueDays: days(now, epic.due), open: r.open.length },
+    });
+  }
+
+  for (const goal of ctx.goals.filter((g) => !isDone(g))) {
+    const epics = goalEpics(goal);
+    if (epics.some((e) => flaggedEpics.has(e.key))) continue;
+    const r = assess(goal, epics.flatMap((e) => ctx.children.get(e.key) || []));
+    if (!r || r.kind !== 'stalled') continue;
+    out.push({
+      check: 'statusReality',
+      severity: 'high',
+      title: `Goal "${goal.summary}" is reported on track, but ${pct(r.share)} of the work behind it hasn't moved in ${s.statusStallDays}+ days`,
+      explanation: `${r.stalled.length} of ${r.open.length} open issues under the epics linked to ${goal.key} have not changed status in ${s.statusStallDays} days or more.`,
+      teams: [goal.project, ...new Set(epics.map((e) => e.project))],
+      owner: goal.assignee || ctx.lead(goal.project),
+      evidence: [goal.key, ...r.stalled.slice(0, 8).map((w) => w.key)],
+      metrics: { open: r.open.length, stalled: r.stalled.length },
+    });
   }
   return out;
 };
@@ -248,11 +269,11 @@ const overlap = (ctx) => {
         check: 'overlap',
         severity: sim >= 0.45 ? 'high' : 'medium',
         title: `${ctx.teamName(A.project)} and ${ctx.teamName(B.project)} may be building the same thing`,
-        explanation: `"${A.summary}" (${A.key}) and "${B.summary}" (${B.key}) describe very similar work: both mention ${shared.slice(0, 4).join(', ')}. Neither epic links to the other.`,
+        explanation: `"${A.summary}" (${A.key}) and "${B.summary}" (${B.key}) describe very similar work: both mention ${shared.slice(0, 4).map(surface).join(', ')}. Neither epic links to the other.`,
         teams: [A.project, B.project],
         owner: ctx.byKey.get(A.key)?.assignee || ctx.lead(A.project),
         evidence: [A.key, B.key],
-        metrics: { similarity: Math.round(sim * 100), sharedTerms: shared },
+        metrics: { similarity: Math.round(sim * 100), sharedTerms: shared.map(surface) },
       });
     }
   }
@@ -274,7 +295,7 @@ const undocumented = (ctx) => {
     if (mentioned.has(e.key) || kids.some((k) => mentioned.has(k.key))) continue;
     out.push({
       check: 'undocumented',
-      severity: kids.length >= 2 * ctx.settings.undocMinChildren ? 'high' : 'medium',
+      severity: 'medium',
       title: `"${e.summary}" has ${kids.length} issues but no Confluence page`,
       explanation: `${e.key} is a large body of work, yet no Confluence page mentions it or any of its issues. The decisions behind it live only in tickets and conversations.`,
       teams: [e.project],
@@ -326,6 +347,7 @@ export const runChecks = (snapshot, settings) => {
     epicIndex: ov.index,
     idf: ov.idf || {},
     meta: {
+      projectNames: Object.fromEntries(Object.values(snapshot.projects).map((p) => [p.key, p.name])),
       issues: snapshot.issues.length,
       pages: snapshot.pages ? snapshot.pages.length : null,
       goals: ctx.goals.length,
