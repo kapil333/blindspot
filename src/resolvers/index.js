@@ -25,13 +25,9 @@ resolver.define('getOverview', async () => {
   // Portfolio data is computed by the app across all projects, so only Jira admins see it.
   const [leaders, history] = isLeader ? await Promise.all([kvs.get('leaders'), kvs.get('history')]) : [null, null];
 
-  // After the first scan, admins get a one-time prompt to review detected health signals.
-  const reviewSuggested = isLeader && !(await getSettings()).reviewed && Boolean(meta.healthSignals);
-
   return {
     status,
     meta,
-    reviewSuggested,
     leaders,
     history: history || [],
     checks: CHECKS,
