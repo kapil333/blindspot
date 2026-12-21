@@ -76,21 +76,31 @@ export const withRealTeams = async (findings, projectNames = {}) => {
       return counts;
     });
 
+    // How many findings, and how many different projects, each team turns up on.
     const findingsWithTeam = new Map();
-    for (const counts of perFinding) for (const id of counts.keys()) findingsWithTeam.set(id, (findingsWithTeam.get(id) || 0) + 1);
+    const projectsWithTeam = new Map();
+    perFinding.forEach((counts, i) => {
+      for (const id of counts.keys()) {
+        findingsWithTeam.set(id, (findingsWithTeam.get(id) || 0) + 1);
+        const set = projectsWithTeam.get(id) || new Set();
+        for (const k of findings[i].teams) set.add(k);
+        projectsWithTeam.set(id, set);
+      }
+    });
     const n = findings.length;
 
     return findings.map((f, i) => {
       const projectWords = new Set(f.teams.flatMap((k) => words(projectNames[k] || k)));
       const involved = (f.people || []).length || 1;
       // A team is shown only if its name matches one of the finding's projects, or it
-      // holds at least half the people involved and appears on few other findings.
-      // Otherwise people's many unrelated memberships would make the line look random.
+      // holds at least half the people involved and appears on few other findings and
+      // projects. A real team works in a handful of projects; a team that turns up across
+      // many is a broad grouping (a department, a guild) and says nothing about this finding.
       const scored = [...perFinding[i].values()].map((t) => {
         const nameMatch = words(t.name).some((w) => projectWords.has(w));
         const share = t.people / involved;
         const spread = findingsWithTeam.get(t.id) / n;
-        const relevant = nameMatch || (share >= 0.5 && spread <= 0.4);
+        const relevant = nameMatch || (share >= 0.5 && spread <= 0.4 && projectsWithTeam.get(t.id).size <= 2);
         return { ...t, relevant, score: (nameMatch ? 2 : 0) + share - spread };
       });
       const realTeams = scored

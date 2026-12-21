@@ -53,3 +53,6 @@ Thumbs.db
 
 # Local seed records (site-specific)
 scripts/seed-*created.json
+
+# demo video build
+video/
