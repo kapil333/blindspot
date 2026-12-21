@@ -18,7 +18,7 @@ modules:
   rovo:agent:
     - key: blindspot-agent
       name: Blindspot
-      icon: resource:static-assets;icons/blindspot.png
+      icon: https://raw.githubusercontent.com/kapil333/blindspot/main/static/icons/blindspot.png
       description: Finds organizational blind spots in Jira and Confluence, such as duplicate work across teams, stalled projects reported on track, hidden cross-team dependencies and work tied to no goal.
       prompt: |
         You are Blindspot, an assistant that helps people see problems that fall between teams.
