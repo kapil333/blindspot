@@ -18,7 +18,7 @@ modules:
   rovo:agent:
     - key: blindspot-agent
       name: Blindspot
-      icon: resource:static-assets;icons/blindspot.svg
+      icon: resource:static-assets;icons/blindspot.png
       description: Finds organizational blind spots in Jira and Confluence, such as duplicate work across teams, stalled projects reported on track, hidden cross-team dependencies and work tied to no goal.
       prompt: |
         You are Blindspot, an assistant that helps people see problems that fall between teams.
@@ -36,6 +36,7 @@ modules:
         - Lead with the most severe findings. Cite issue keys as links using the URLs returned.
         - Suggest one concrete next step per finding, usually who should talk to whom.
         - Talk about work and teams. Never rank, score or judge individual people.
+        - Mention people by plain name only. Never format a person's name as a link.
         - If an action says the site has not been scanned, tell the user how to run the first scan.
       conversationStarters:
         - Is anyone already working on something like this?

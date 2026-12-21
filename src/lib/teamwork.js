@@ -82,16 +82,22 @@ export const withRealTeams = async (findings, projectNames = {}) => {
 
     return findings.map((f, i) => {
       const projectWords = new Set(f.teams.flatMap((k) => words(projectNames[k] || k)));
+      const involved = (f.people || []).length || 1;
+      // A team is shown only if its name matches one of the finding's projects, or it
+      // holds at least half the people involved and appears on few other findings.
+      // Otherwise people's many unrelated memberships would make the line look random.
       const scored = [...perFinding[i].values()].map((t) => {
-        const specificity = Math.log((n + 1) / findingsWithTeam.get(t.id));
-        const nameMatch = words(t.name).some((w) => projectWords.has(w)) ? 2 : 0;
-        return { ...t, score: t.people * specificity + nameMatch };
+        const nameMatch = words(t.name).some((w) => projectWords.has(w));
+        const share = t.people / involved;
+        const spread = findingsWithTeam.get(t.id) / n;
+        const relevant = nameMatch || (share >= 0.5 && spread <= 0.4);
+        return { ...t, relevant, score: (nameMatch ? 2 : 0) + share - spread };
       });
       const realTeams = scored
-        .filter((t) => t.score >= 0.5)
+        .filter((t) => t.relevant)
         .sort((a, b) => b.score - a.score)
         .slice(0, 3)
-        .map(({ score, ...t }) => t);
+        .map(({ score, relevant, ...t }) => t);
       return realTeams.length ? { ...f, realTeams } : f;
     });
   } catch (e) {
